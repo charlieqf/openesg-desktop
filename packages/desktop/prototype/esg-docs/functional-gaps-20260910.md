@@ -11,7 +11,7 @@ P00 已补齐报告项目入口，但 P00–P10 仍是“报告核心工作流�
 本轮依据：
 
 - 最新本地源码：`C:/work/code/esg/ccxgfi_platform_frontend`，main `dbb21dd87d9ea9afba25d3f7fe6bb5706e4d74d6`；没有拉取新提交或启动生产服务。
-- 核心需求：`C:/work/code/esg/2_OpenESG_核心工作流与DAG总需求说明.md`，重点核对 §7、10、12、13、14、15、16。
+- 核心需求：`C:/work/code/esg/incoming/reference-202609/2_OpenESG_核心工作流与DAG总需求说明.md`，重点核对 §7、10、12、13、14、15、16。
 - 当前原型：本仓库 `public/`，资源基线 `2026.09.10.portfolio.1`；本轮只读核对 38 个运行文件 SHA-256 全部匹配。上一轮 Cloudflare 版本为 `92295de2-cd08-40eb-967c-1660022ed47a`。
 - 客户逐条目双提示词指导，以及 [9 月 8 日设计修订](design-review-20260908.md)、[P00 补全记录](portfolio-20260910.md)。
 
