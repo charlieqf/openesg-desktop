@@ -2,7 +2,7 @@ import { existsSync } from "node:fs"
 import { readFile, realpath } from "node:fs/promises"
 import { join } from "node:path"
 import { app } from "electron"
-import sourceBridge from "../../prototype/source-bridge.js?raw"
+import bridge from "../../prototype/workbench-bridge.js?raw"
 import esgAdapter from "../../prototype/esg-delivery.js?raw"
 import absAdapter from "../../prototype/abs-delivery.js?raw"
 import { parseWorkbench, workbenchFile, workbenchPath, workbenchPaths } from "./workbench"
@@ -29,9 +29,9 @@ export async function loadWorkbench() {
   const source = workbenchPath(root, workbench.id, entry)
   if (!source || !existsSync(source)) throw new Error(`找不到工作台入口 ${workbench.view.entry}`)
   const folder = new URL(".", entry).pathname
-  const scripts = '<script src="oc-workbench.js"></script><script src="oc-source-bridge.js"></script><script src="oc-delivery.js"></script>'
+  const scripts = '<script src="oc-workbench.js"></script><script src="oc-workbench-bridge.js"></script><script src="oc-delivery.js"></script>'
   const assets = new Map<string, { body: string; type: string }>([
-    [folder + "oc-source-bridge.js", { body: sourceBridge, type: "text/javascript" }],
+    [folder + "oc-workbench-bridge.js", { body: bridge, type: "text/javascript" }],
     [folder + "oc-delivery.js", { body: workbench.id === "esg" ? esgAdapter : absAdapter, type: "text/javascript" }],
   ])
   const asset = (path: string, body: string, type: string) => assets.set(path, { body, type })
@@ -42,6 +42,14 @@ export async function loadWorkbench() {
     const script = scriptsInPage[0]
     asset(entry.pathname, original.replace(script[0], () => scripts), "text/html")
     const js = script[1]
+      .replace(
+        "if(a==='save'){const ok=editSave();if(ok!==null){drawDetail();",
+        "if(a==='save'){const ok=editSave();if(ok!==null){drawList(true);",
+      )
+      .replace(
+        /(if\(a==='compose'\)\{)download\(([^\n]+?),new Blob\(\[([^\n]+?)\],\{type:'text\/html;charset=utf-8'\}\)\);msg\('已导出当前合成稿'\);/,
+        "$1exportWorkbenchReport($2,$3);",
+      )
       .replace(
         /const u=URL\.createObjectURL\(new Blob\(\['<!doctype html>'\+doc\.documentElement\.outerHTML\].*?setTimeout\(\(\)=>URL\.revokeObjectURL\(u\),60000\);/,
         "previewChapter(doc.documentElement.outerHTML);",
@@ -59,7 +67,10 @@ export async function loadWorkbench() {
       .replace("<script>@@ABS_脚本@@</script>", scripts)
       .replace("@@ABS_数据@@", () => json.replaceAll("</", "<\\/"))
     asset(entry.pathname, html, "text/html")
-    asset(folder + "oc-workbench.js", js, "text/javascript")
+    asset(folder + "oc-workbench.js", js.replace(
+      /const href=URL\.createObjectURL\(new Blob\(\[html\].*?a\.download=('.*?\.html');a\.click\(\);setTimeout\(\(\)=>URL\.revokeObjectURL\(href\),30000\)/,
+      "exportWorkbenchReport($1,html)",
+    ), "text/javascript")
     asset(folder + "oc-workbench.css", css, "text/css")
   }
 

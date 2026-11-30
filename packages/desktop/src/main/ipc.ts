@@ -6,12 +6,13 @@ import type { IpcMainEvent, IpcMainInvokeEvent } from "electron"
 import type { DesktopMenuAction } from "@opencode-ai/app/desktop-menu"
 import { parseDesktopNativeBundle, type DesktopNativeBundle } from "@opencode-ai/app/i18n/desktop-native"
 
-import type { FatalRendererError, ServerReadyData, TitlebarTheme } from "../preload/types"
+import type { FatalRendererError, ServerReadyData, TitlebarTheme, WorkbenchReportResult } from "../preload/types"
 import { runDesktopMenuAction } from "./desktop-menu-actions"
 import { setForceFocus } from "./debug"
 import { assertAttachmentBudget, createPickedFileAuthorizations } from "./attachment-picker"
 import { getStore, removeStoreFileIfEmpty } from "./store"
 import {
+  exportWorkbenchReport,
   getPinchZoomEnabled,
   getWindowID,
   openExternalURL,
@@ -80,6 +81,14 @@ export function registerIpcHandlers(deps: Deps) {
     const win = workbenchWindow(event)
     return win && typeof href === "string" ? openWorkbenchSource(deps.delivery, win, href) : false
   })
+  ipcMain.handle(
+    "workbench-export-report",
+    async (event, name: unknown, html: unknown): Promise<WorkbenchReportResult> => {
+      const win = workbenchWindow(event)
+      if (!win || !workbench || !deps.delivery || typeof name !== "string" || typeof html !== "string") return { status: "failed" }
+      return exportWorkbenchReport(deps.delivery, win, workbench.id, name, html)
+    },
+  )
   const drafts = createDesktopDraftStore(join(app.getPath("userData"), "drafts.sqlite"))
   const updaterSubscriptions = createUpdaterSubscriptions()
   app.once("will-quit", updaterSubscriptions.clear)

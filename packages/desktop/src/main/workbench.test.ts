@@ -1,8 +1,8 @@
 import { describe, expect, test } from "bun:test"
-import { mkdtemp, realpath, rm, writeFile } from "node:fs/promises"
+import { mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import { isPDFPage, parseWorkbench, pdfByteRange, workbenchFile, workbenchPath, workbenchPaths } from "./workbench"
+import { isPDFPage, parseWorkbench, pdfByteRange, saveWorkbenchReport, workbenchFile, workbenchPath, workbenchPaths } from "./workbench"
 
 describe("workbench selection and sources", () => {
   test("selects just one workbench and keeps the legacy launch available", () => {
@@ -62,6 +62,25 @@ describe("workbench selection and sources", () => {
       expect(isPDFPage("#page=1-2")).toBe(false)
     } finally {
       await rm(temp, { recursive: true, force: true })
+    }
+  })
+
+  test("saves report HTML under Documents and preserves exports with the same timestamp", async () => {
+    const documents = await mkdtemp(join(tmpdir(), "workbench-documents-"))
+    const now = new Date("2026-11-30T04:00:00.000Z")
+    const contents = ["报告正文甲", "报告正文乙"]
+    try {
+      const paths = await Promise.all(contents.map((html) => saveWorkbenchReport(documents, "esg", "信達國際ESG報告.html", html, now)))
+      const folder = join(documents, "行业工作台", "ESG")
+      const stem = "信達國際ESG報告_2026-11-30T04-00-00.000Z"
+      expect(paths.toSorted()).toEqual([join(folder, stem + ".html"), join(folder, stem + "_2.html")])
+      expect(await Promise.all(paths.map((path) => readFile(path, "utf8")))).toEqual(contents)
+      expect(await saveWorkbenchReport(documents, "abs", "募集说明书.html", "模拟池", now)).toBe(
+        join(documents, "行业工作台", "ABS", "募集说明书_2026-11-30T04-00-00.000Z.html"),
+      )
+      await expect(saveWorkbenchReport(documents, "abs", "../报告.html", "正文", now)).rejects.toThrow()
+    } finally {
+      await rm(documents, { recursive: true, force: true })
     }
   })
 })

@@ -1,4 +1,5 @@
 document.addEventListener("workbench.source-failed", () => msg("无法打开原件"));
+document.addEventListener("workbench.report-feedback", (event) => msg(event.detail));
 
 function evidenceFile(evidence) {
   const url = new URL(fileURL(evidence.s));

@@ -5,7 +5,7 @@ import { createStore } from "solid-js/store"
 import { contextIdentity, contextPrompt, parseESGContext, type ESGContext } from "../esg-contract"
 import { readESGLayout, saveESGLayout, type ESGLayout } from "./esg-layout"
 import { fitFloatingRect, type FloatingRect } from "./esg-floating"
-import type { WorkbenchView } from "../preload/types"
+import type { WorkbenchReportResult, WorkbenchView } from "../preload/types"
 import "./esg-workbench.css"
 
 // Chinese-only review copy for this opt-in spike; not production localization.
@@ -78,12 +78,18 @@ export function ESGWorkbench(props: ParentProps<{ config: WorkbenchView }>) {
     onCleanup(() => observer.disconnect())
     setState("directory", props.config.directory)
     const receive = (event: MessageEvent) => {
-      if (event.origin !== props.config.origin || event.source !== frame?.contentWindow) return
+      const page = frame?.contentWindow
+      if (!page || event.origin !== props.config.origin || event.source !== page) return
       if (event.data?.kind === "workbench.open-source" && typeof event.data.href === "string") {
-        const rejected = () => frame?.contentWindow?.postMessage({ kind: "workbench.source-failed" }, props.config.origin)
+        const rejected = () => page.postMessage({ kind: "workbench.source-failed" }, props.config.origin)
         void window.api.openWorkbenchSource(event.data.href).then((opened) => {
           if (!opened) rejected()
         }, rejected)
+        return
+      }
+      if (event.data?.kind === "workbench.export-report" && typeof event.data.name === "string" && typeof event.data.html === "string") {
+        const feedback = (result: WorkbenchReportResult) => page.postMessage({ kind: "workbench.report-result", result }, props.config.origin)
+        void window.api.exportWorkbenchReport(event.data.name, event.data.html).then(feedback, () => feedback({ status: "failed" }))
         return
       }
       const context = parseESGContext(event.data)

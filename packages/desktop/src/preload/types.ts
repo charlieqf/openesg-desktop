@@ -43,10 +43,12 @@ export type FatalRendererError = {
 }
 
 export type WorkbenchView = { directory: string; entry: string; origin: string; title: string }
+export type WorkbenchReportResult = { status: "opened" } | { status: "saved"; path: string } | { status: "failed" }
 
 export type ElectronAPI = {
   workbenchConfig: () => Promise<WorkbenchView | null>
   openWorkbenchSource: (href: string) => Promise<boolean>
+  exportWorkbenchReport: (name: string, html: string) => Promise<WorkbenchReportResult>
   killSidecar: () => Promise<void>
   installCli: () => Promise<string>
   awaitInitialization: () => Promise<ServerReadyData>

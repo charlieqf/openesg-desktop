@@ -1,5 +1,5 @@
 import { isAbsolute, join, relative, resolve, sep } from "node:path"
-import { realpath, stat } from "node:fs/promises"
+import { mkdir, open, realpath, stat, unlink } from "node:fs/promises"
 import type { WorkbenchView } from "../preload/types"
 
 const entries = {
@@ -29,6 +29,27 @@ export function workbenchPaths(id: Workbench, appData: string, localAppData: str
     title: `${id.toUpperCase()} 工作台`,
   }
   return { id, runtime, runtimeRoot, dataRoot, view }
+}
+
+export async function saveWorkbenchReport(documents: string, id: Workbench, name: string, html: string, now = new Date()) {
+  if (!/^[^<>:"/\\|?*\x00-\x1f]{1,120}\.html$/iu.test(name) || !html) throw new Error("Invalid workbench report")
+  const dir = join(documents, "行业工作台", id.toUpperCase())
+  await mkdir(dir, { recursive: true })
+  const stem = `${name.slice(0, -5)}_${now.toISOString().replaceAll(":", "-")}`
+  for (let version = 1; ; version++) {
+    const path = join(dir, `${stem}${version === 1 ? "" : `_${version}`}.html`)
+    const file = await open(path, "wx").catch((error: NodeJS.ErrnoException) => {
+      if (error.code !== "EEXIST") throw error
+    })
+    if (!file) continue
+    try {
+      await file.writeFile(html, "utf8").finally(() => file.close())
+      return path
+    } catch (error) {
+      await unlink(path).catch(() => undefined)
+      throw error
+    }
+  }
 }
 
 export function workbenchPath(root: string, expectedHost: string, url: URL) {

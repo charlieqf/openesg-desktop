@@ -9,7 +9,7 @@ import { Readable } from "node:stream"
 import { app, BrowserWindow, dialog, net, nativeImage, nativeTheme, protocol, shell } from "electron"
 import { basename, dirname, extname, isAbsolute, join, relative, resolve } from "node:path"
 import { fileURLToPath, pathToFileURL } from "node:url"
-import type { TitlebarTheme } from "../preload/types"
+import type { TitlebarTheme, WorkbenchReportResult } from "../preload/types"
 import { exportDebugLogs, write as writeLog } from "./logging"
 import { getStore, removeStoreFile } from "./store"
 import { PINCH_ZOOM_ENABLED_KEY, WINDOW_IDS_KEY } from "./store-keys"
@@ -19,7 +19,7 @@ import { createWindowRegistry } from "./window-registry"
 import { safeWindowURL } from "./window-state"
 import { resolveExternalURL, resolveLocalFilePath } from "./external-url"
 import { loadWorkbench, workbench } from "./workbench-runtime"
-import { isPDFPage, pdfByteRange } from "./workbench"
+import { isPDFPage, pdfByteRange, saveWorkbenchReport, type Workbench } from "./workbench"
 
 type Delivery = Awaited<ReturnType<typeof loadWorkbench>>
 const workbenchCSP = "default-src 'self' data: blob:; script-src 'self'; style-src 'self' 'unsafe-inline'; connect-src 'none'; frame-ancestors oc://renderer; form-action 'none'"
@@ -326,6 +326,47 @@ export async function openWorkbenchSource(delivery: Delivery, parent: BrowserWin
     writeLog("window", "failed to load workbench PDF", { file, error }, "error")
     if (!pdf.isDestroyed()) pdf.destroy()
     return false
+  }
+}
+
+export async function exportWorkbenchReport(
+  delivery: Delivery,
+  parent: BrowserWindow,
+  id: Workbench,
+  name: string,
+  html: string,
+): Promise<WorkbenchReportResult> {
+  const file = await saveWorkbenchReport(app.getPath("documents"), id, name, html).catch((error) => {
+    writeLog("window", "failed to save workbench report", { id, error }, "error")
+  })
+  if (!file) return { status: "failed" }
+  if (parent.isDestroyed()) return { status: "saved", path: file }
+
+  let report: BrowserWindow | undefined
+  try {
+    const preview = new BrowserWindow({
+      parent,
+      width: 1100,
+      height: 850,
+      show: false,
+      title: `已导出 · ${basename(file)}`,
+      autoHideMenuBar: true,
+      webPreferences: { sandbox: true, contextIsolation: true, nodeIntegration: false },
+    })
+    report = preview
+    preview.on("page-title-updated", (event) => event.preventDefault())
+    preview.webContents.setWindowOpenHandler(() => ({ action: "deny" }))
+    preview.webContents.on("will-navigate", (event, url) => {
+      event.preventDefault()
+      if (url.startsWith(`oc://${id}/`)) void openWorkbenchSource(delivery, preview, url).catch(() => false)
+    })
+    await preview.loadFile(file)
+    preview.show()
+    return { status: "opened" }
+  } catch (error) {
+    writeLog("window", "failed to open workbench report", { file, error }, "error")
+    if (report && !report.isDestroyed()) report.destroy()
+    return { status: "saved", path: file }
   }
 }
 
