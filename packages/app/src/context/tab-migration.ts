@@ -16,7 +16,10 @@ export function migrateTabs(value: unknown, fallback: ServerConnection.Key): Tab
       typeof tab.directory === "string" &&
       (tab.worktree === undefined || typeof tab.worktree === "string")
     ) {
-      return [{ type: tab.type, server, draftID: tab.draftID, directory: tab.directory, worktree: tab.worktree }]
+      const source = typeof tab.source?.href === "string" && typeof tab.source?.title === "string"
+        ? { href: tab.source.href, title: tab.source.title }
+        : undefined
+      return [{ type: tab.type, server, draftID: tab.draftID, directory: tab.directory, worktree: tab.worktree, source }]
     }
     return []
   })

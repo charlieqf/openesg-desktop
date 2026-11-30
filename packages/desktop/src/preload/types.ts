@@ -42,7 +42,13 @@ export type FatalRendererError = {
   os?: string
 }
 
-export type WorkbenchView = { directory: string; entry: string; origin: string; title: string }
+export type WorkbenchView = {
+  directory: string
+  entry: string
+  origin: string
+  title: string
+  business?: import("../esg-contract").WorkbenchProject
+}
 export type WorkbenchReportResult = { status: "opened" } | { status: "saved"; path: string } | { status: "failed" }
 
 export type ElectronAPI = {

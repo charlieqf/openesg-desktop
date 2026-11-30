@@ -148,7 +148,7 @@ const main = Effect.gen(function* () {
     process.env.XDG_CONFIG_HOME = join(runtimeRoot, "config")
     process.env.XDG_CACHE_HOME = join(runtimeRoot, "cache")
     process.env.XDG_STATE_HOME = join(runtimeRoot, "state")
-    process.env.OPENCODE_CONFIG_CONTENT = JSON.stringify({ enabled_providers: [], autoupdate: false })
+    process.env.OPENCODE_CONFIG_CONTENT = JSON.stringify(workbench ? { autoupdate: false } : { enabled_providers: [], autoupdate: false })
     process.chdir(join(runtimeRoot, "workspace"))
   }
   const onboardingTestRoot = ((): string | undefined => {

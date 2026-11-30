@@ -1,5 +1,6 @@
 import { isAbsolute, join, relative, resolve, sep } from "node:path"
 import { mkdir, open, realpath, stat, unlink } from "node:fs/promises"
+import suggestions from "../../prototype/workbench-suggestions.json"
 import type { WorkbenchView } from "../preload/types"
 
 const entries = {
@@ -27,6 +28,7 @@ export function workbenchPaths(id: Workbench, appData: string, localAppData: str
     entry: new URL(entries[id], origin).href,
     origin,
     title: `${id.toUpperCase()} 工作台`,
+    business: { workbench: id, project: suggestions[id].project },
   }
   return { id, runtime, runtimeRoot, dataRoot, view }
 }

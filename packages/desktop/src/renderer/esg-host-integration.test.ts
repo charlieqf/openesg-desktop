@@ -27,7 +27,7 @@ describe("ESG native host integration structure", () => {
     expect(workspace).not.toContain("OpenCode 原生会话</button>")
   })
   test("business and native panes stay mounted and discussions request split view", () => {
-    expect(workspace).toContain('pending: context, pane: "split"')
+    expect(workspace).toContain('pending, pane: "split"')
     expect(workspace).toContain('hidden={state.pane === "session"}')
     expect(workspace).toContain('hidden={state.pane === "esg"}')
     expect(workspace).toContain('<div class="esg-native-content">{props.children}</div>')
@@ -71,7 +71,6 @@ describe("ESG native host integration structure", () => {
     expect(styles).toContain('[data-environment=true] [data-component="session-new-design"] .mt-8>.min-h-7{display:flex;flex-direction:row;flex-wrap:wrap;flex-shrink:0;')
     expect(styles).toContain('padding:3px 36px 5px 12px')
     expect(styles).toContain('.mt-8>div:first-child{flex:1;min-height:112px}')
-    expect(workspace).toContain('contextIdentity(context()).title')
-    expect(workspace).toContain('contextIdentity(context()).report')
+    expect(workspace).toContain('aria-label="OpenCode 会话工作区"')
   })
 })

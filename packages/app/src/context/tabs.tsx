@@ -26,6 +26,7 @@ export type DraftTab = {
   server: ServerConnection.Key
   directory: string
   worktree?: string
+  source?: { href: string; title: string }
 }
 
 export type Tab = SessionTab | DraftTab

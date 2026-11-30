@@ -2,20 +2,19 @@ import { useServer, useTabs } from "@opencode-ai/app"
 import { useLocation } from "@solidjs/router"
 import { createEffect, on, onCleanup, onMount, Show, type ParentProps } from "solid-js"
 import { createStore } from "solid-js/store"
-import { contextIdentity, contextPrompt, parseESGContext, type ESGContext } from "../esg-contract"
+import { discussionPrompt, discussionSource, legacyDiscussion, legacySource, parseDiscussionSource, parseWorkbenchDiscussion, type WorkbenchLocator } from "../esg-contract"
 import { readESGLayout, saveESGLayout, type ESGLayout } from "./esg-layout"
 import { fitFloatingRect, type FloatingRect } from "./esg-floating"
 import type { WorkbenchReportResult, WorkbenchView } from "../preload/types"
 import "./esg-workbench.css"
 
-// Chinese-only review copy for this opt-in spike; not production localization.
+type DiscussionLink = { source: { href: string; title: string }; locator?: WorkbenchLocator }
+
 const [state, setState] = createStore({
   pane: "esg" as "esg" | "session" | "split",
-  directory: "",
-  pending: undefined as ESGContext | undefined,
-  associated: undefined as ESGContext | undefined,
-  status: "工作台已在 OpenCode 内打开。",
-  ready: false,
+  pending: undefined as (DiscussionLink & { prompt: string }) | undefined,
+  associated: undefined as DiscussionLink | undefined,
+  status: "",
 })
 
 export const esgWorkbenchActive = () => state.pane === "esg"
@@ -76,7 +75,6 @@ export function ESGWorkbench(props: ParentProps<{ config: WorkbenchView }>) {
     const observer = new ResizeObserver(() => setFloating("rect", fit(floating.rect)))
     if (workspace) observer.observe(workspace)
     onCleanup(() => observer.disconnect())
-    setState("directory", props.config.directory)
     const receive = (event: MessageEvent) => {
       const page = frame?.contentWindow
       if (!page || event.origin !== props.config.origin || event.source !== page) return
@@ -92,16 +90,26 @@ export function ESGWorkbench(props: ParentProps<{ config: WorkbenchView }>) {
         void window.api.exportWorkbenchReport(event.data.name, event.data.html).then(feedback, () => feedback({ status: "failed" }))
         return
       }
-      const context = parseESGContext(event.data)
-      if (!context) return
-      setState({ pending: context, pane: "split", status: "正在建立原生会话草稿，不会调用模型。" })
+      if (state.pending) return
+      const { business, entry, origin } = props.config
+      const context = business && parseWorkbenchDiscussion(event.data, business)
+      const pending = business
+        ? context && { source: discussionSource(entry, context), locator: context, prompt: discussionPrompt(context) }
+        : legacyDiscussion(event.data, origin)
+      if (pending) setState({ pending, pane: "split", status: "" })
     }
     window.addEventListener("message", receive)
     onCleanup(() => window.removeEventListener("message", receive))
   })
-  const back = () => {
+  const back = (context: DiscussionLink) => {
     setState("pane", "esg")
-    frame?.contentWindow?.postMessage({ kind: "openesg.return", version: 1 }, props.config.origin)
+    const page = frame?.contentWindow
+    if (!context.locator) {
+      page?.postMessage({ kind: "openesg.return", version: 1 }, props.config.origin)
+      return
+    }
+    const { workbench, project, stage, objectId } = context.locator
+    page?.postMessage({ kind: "workbench.locate", locator: { workbench, project, stage, objectId } }, props.config.origin)
   }
   return (
     <div ref={workspace} class="esg-workspace" data-view={state.pane} data-layout={preferences.layout} data-environment={preferences.environment} data-floating-interaction={!!floating.gesture}>
@@ -140,23 +148,28 @@ export function ESGWorkbench(props: ParentProps<{ config: WorkbenchView }>) {
             <button class="esg-floating-dock" onClick={() => chooseLayout("side-by-side")}>停靠右侧</button>
           </header>
         </Show>
-        <Show when={state.associated || state.pending}>
+        <Show when={state.pending || state.associated}>
           {(context) => <header class="esg-conversation-context">
             <div>
-              <strong title={contextIdentity(context()).title}>{contextIdentity(context()).title}<span class="esg-context-kind">{contextIdentity(context()).kind}</span></strong>
-              <small title={`${contextIdentity(context()).report} · ${contextIdentity(context()).ids}`}>{contextIdentity(context()).report} · {contextIdentity(context()).ids}</small>
+              <strong title={context().source.title}>{context().source.title}</strong>
+              <Show when={context().locator}>{(locator) =>
+                <small>{locator().project} · 第 {locator().stage} 环节 · {locator().objectId}</small>
+              }</Show>
             </div>
             <div class="esg-conversation-actions">
               <Show when={state.pane === "split"} fallback={<button onClick={() => setState("pane", "split")}>同屏查看工作台</button>}>
                 <button onClick={openNativeWorkspace}>展开会话</button>
-                <button onClick={back}>收起会话</button>
+                <button onClick={() => setState("pane", "esg")}>收起会话</button>
+              </Show>
+              <Show when={state.associated && !state.pending}>
+                <button onClick={() => back(context())}>返回关联要点</button>
               </Show>
             </div>
           </header>}
         </Show>
         <div class="esg-native-content">{props.children}</div>
         <footer class="esg-conversation-tools">
-          <small title={state.status}>{state.associated ? "点击时快照 · 仅预填，未调用模型" : "OpenCode 原生草稿"}</small>
+          <small role="status">{state.status || (state.associated || state.pending ? "OpenCode 讨论草稿" : "OpenCode 会话")}</small>
           <button aria-expanded={preferences.environment} onClick={() => setPreferences("environment", !preferences.environment)} title="展开或收起原生项目、工作目录和分支选择">工作环境 {preferences.environment ? "⌃" : "⌄"}</button>
         </footer>
         <Show when={isFloating()}>
@@ -170,40 +183,37 @@ export function ESGWorkbench(props: ParentProps<{ config: WorkbenchView }>) {
 }
 
 /** Uses the upstream public draft API; native session/timeline code is unchanged. */
-export function ESGSessionBridge(props: { directory: string }) {
+export function ESGSessionBridge(props: { config: WorkbenchView }) {
   const tabs = useTabs()
   const server = useServer()
   const location = useLocation()
-  const drafts = new Map<string, ESGContext>()
-  const admitted = new Set<string>()
   // Also reveal native routes selected by keyboard/history, not only titlebar clicks.
   createEffect(on(() => `${location.pathname}${location.search}`, () => {
     if (!state.pending) openNativeWorkspace()
   }, { defer: true }))
   onMount(() => {
-    setState({ ready: true, status: "OpenCode 会话" })
-    void Promise.resolve(server.ready.promise).then(() => server.projects.open(props.directory))
+    void Promise.resolve(server.ready.promise).then(() => server.projects.open(props.config.directory))
   })
-  createEffect(() => {
-    const pending = state.pending
-    const directory = state.directory
-    if (!state.ready || !pending || !directory || admitted.has(pending.requestId)) return
-    admitted.add(pending.requestId)
+  createEffect(on(() => state.pending, (pending) => {
+    if (!pending) return
+    const { directory } = props.config
     void (async () => {
       await Promise.all([server.ready.promise, tabs.ready.promise, tabs.recentReady.promise])
       server.projects.open(directory)
-      const draft = await tabs.newDraft({ server: server.key, directory }, contextPrompt(pending))
-      drafts.set(draft.draftID, pending)
-      tabs.select(draft)
-      setState({ pending: undefined, associated: pending, status: "已预填；未调用模型。" })
-    })().catch((error: unknown) => {
-      setState({ pending: undefined, status: `草稿创建失败：${String(error)}` })
+      await tabs.newDraft({ server: server.key, directory, source: { ...pending.source } }, pending.prompt)
+      setState("pending", undefined)
+    })().catch(() => {
+      setState({ pending: undefined, status: "未能创建讨论草稿，请重试。" })
     })
-  })
+  }))
   createEffect(() => {
-    const draft = location.pathname === "/new-session" ? String(location.query.draftId ?? "") : ""
-    const associated = drafts.get(draft)
-    setState({ associated, status: associated ? "已预填；未调用模型。" : "OpenCode 会话" })
+    const draft = location.pathname === "/new-session"
+      ? tabs.store.find((tab) => tab.type === "draft" && tab.draftID === location.query.draftId)
+      : undefined
+    const { business, directory, entry, origin } = props.config
+    const source = draft?.type === "draft" && draft.directory === directory ? draft.source : undefined
+    const locator = business && source ? parseDiscussionSource(source, entry, business) : undefined
+    setState("associated", source && (locator || (!business && legacySource(source.href, origin))) ? { source, locator } : undefined)
   })
   return null
 }

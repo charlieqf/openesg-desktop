@@ -372,7 +372,7 @@ function DesktopRoot(props: { windowState: DesktopWindowState }) {
       }
     })
 
-    return <Show when={workbench.latest}>{(config) => <ESGSessionBridge directory={config().directory} />}</Show>
+    return <Show when={workbench.latest}>{(config) => <ESGSessionBridge config={config()} />}</Show>
   }
 
   function App() {

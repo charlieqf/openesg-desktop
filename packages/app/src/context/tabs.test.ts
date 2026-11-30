@@ -27,6 +27,13 @@ describe("tab migration", () => {
     expect(migrateTabs(null, server)).toEqual([])
     expect(migrateTabs({}, server)).toEqual([])
   })
+
+  test("preserves a draft's source association when restoring tabs", () => {
+    const draft = { type: "draft" as const, draftID: "d1", directory: "/project", server }
+    const source = { href: "oc://esg/workbench.html#stage=8&objectId=Y033", title: "排放下降與用量下降要分開追蹤" }
+    expect(migrateTabs([{ ...draft, source }], server)).toEqual([{ ...draft, source, worktree: undefined }])
+    expect(migrateTabs([{ ...draft, source: { href: 3 } }], server)).toEqual([{ ...draft, source: undefined, worktree: undefined }])
+  })
 })
 
 describe("tab memory", () => {
