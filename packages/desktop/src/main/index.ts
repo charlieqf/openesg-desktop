@@ -49,6 +49,7 @@ import { migrate } from "./migrate"
 import { cleanupStoreFiles } from "./store-cleanup"
 import { startBackgroundCli } from "./background-cli"
 import { setNativeTranslations } from "./native-translations"
+import { configureWorkbench, loadWorkbench, workbench } from "./workbench-runtime"
 
 const APP_NAMES: Record<string, string> = {
   dev: "OpenCode Dev",
@@ -61,10 +62,10 @@ const APP_IDS: Record<string, string> = {
   prod: "ai.opencode.desktop",
 }
 const TEST_ONBOARDING = process.env.OPENCODE_TEST_ONBOARDING === "1"
-const SIDECAR_VERSION = process.env.OPENCODE_SIDECAR_V2 === "1" ? "v2" : "v1"
-const esgRoot = process.env.OPENCODE_ESG_PROTOTYPE_ROOT
-  ? resolve(process.env.OPENCODE_ESG_PROTOTYPE_ROOT)
-  : undefined
+const SIDECAR_VERSION = !workbench && process.env.OPENCODE_SIDECAR_V2 === "1" ? "v2" : "v1"
+const runtimeRoot = workbench
+  ? workbench.runtimeRoot
+  : process.env.OPENCODE_ESG_PROTOTYPE_ROOT && resolve(process.env.OPENCODE_ESG_PROTOTYPE_ROOT)
 const jsCallStackFeature = "DocumentPolicyIncludeJSCallStacksInCrashReports"
 
 let logger: ReturnType<typeof initLogging>
@@ -126,17 +127,29 @@ const main = Effect.gen(function* () {
   process.env.OPENCODE_DISABLE_EMBEDDED_WEB_UI = "true"
 
   const review = process.env.OPENCODE_ESG_REVIEW === "1"
-  const appId = review ? "com.openesg.review" : esgRoot ? "ai.opencode.desktop.esg-prototype" : app.isPackaged ? APP_IDS[CHANNEL] : "ai.opencode.desktop.dev"
-  if (esgRoot) {
+  const appId = workbench ? "ai.opencode.industry-workbench" : review ? "com.openesg.review" : runtimeRoot ? "ai.opencode.desktop.esg-prototype" : app.isPackaged ? APP_IDS[CHANNEL] : "ai.opencode.desktop.dev"
+  app.setName(workbench ? "行业工作台" : review ? "OpenESG Review" : app.isPackaged ? APP_NAMES[CHANNEL] : "OpenCode Dev")
+  app.setAppUserModelId(appId)
+  if (workbench) {
+    // Electron uses userData to identify the single instance. Both workbenches share the lock.
+    mkdirSync(workbench.runtime, { recursive: true })
+    app.setPath("userData", workbench.runtime)
+    if (!app.requestSingleInstanceLock()) {
+      app.quit()
+      return
+    }
+    configureWorkbench()
+  }
+  if (runtimeRoot) {
     ;["data", "config", "cache", "state", "desktop", "session", "workspace"].forEach((dir) =>
-      mkdirSync(join(esgRoot, dir), { recursive: true }),
+      mkdirSync(join(runtimeRoot, dir), { recursive: true }),
     )
-    process.env.XDG_DATA_HOME = join(esgRoot, "data")
-    process.env.XDG_CONFIG_HOME = join(esgRoot, "config")
-    process.env.XDG_CACHE_HOME = join(esgRoot, "cache")
-    process.env.XDG_STATE_HOME = join(esgRoot, "state")
+    process.env.XDG_DATA_HOME = join(runtimeRoot, "data")
+    process.env.XDG_CONFIG_HOME = join(runtimeRoot, "config")
+    process.env.XDG_CACHE_HOME = join(runtimeRoot, "cache")
+    process.env.XDG_STATE_HOME = join(runtimeRoot, "state")
     process.env.OPENCODE_CONFIG_CONTENT = JSON.stringify({ enabled_providers: [], autoupdate: false })
-    process.chdir(join(esgRoot, "workspace"))
+    process.chdir(join(runtimeRoot, "workspace"))
   }
   const onboardingTestRoot = ((): string | undefined => {
     if (!TEST_ONBOARDING) return
@@ -153,14 +166,12 @@ const main = Effect.gen(function* () {
     process.env.XDG_STATE_HOME = join(root, "state")
     return root
   })()
-  app.setName(review ? "OpenESG Review" : app.isPackaged ? APP_NAMES[CHANNEL] : "OpenCode Dev")
-  app.setAppUserModelId(appId)
   app.setPath(
     "userData",
-    esgRoot ? join(esgRoot, "desktop") : onboardingTestRoot ? join(onboardingTestRoot, "desktop") : join(app.getPath("appData"), appId),
+    runtimeRoot ? join(runtimeRoot, "desktop") : onboardingTestRoot ? join(onboardingTestRoot, "desktop") : join(app.getPath("appData"), appId),
   )
   if (onboardingTestRoot) app.setPath("sessionData", join(onboardingTestRoot, "session"))
-  if (esgRoot) app.setPath("sessionData", join(esgRoot, "session"))
+  if (runtimeRoot) app.setPath("sessionData", join(runtimeRoot, "session"))
   initializeOldLayoutEligibility(app.getPath("userData"))
   logger = initLogging()
   initCrashReporter()
@@ -211,7 +222,7 @@ const main = Effect.gen(function* () {
   app.commandLine.appendSwitch("enable-features", features ? `${jsCallStackFeature},${features}` : jsCallStackFeature)
   if (!app.isPackaged) app.commandLine.appendSwitch("remote-debugging-port", "9222")
 
-  if (!app.requestSingleInstanceLock()) {
+  if (!workbench && !app.requestSingleInstanceLock()) {
     app.quit()
     return
   }
@@ -270,7 +281,7 @@ const main = Effect.gen(function* () {
 
   yield* Effect.promise(() => app.whenReady())
 
-  if (!TEST_ONBOARDING && !esgRoot) migrate()
+  if (!TEST_ONBOARDING && !runtimeRoot) migrate()
   yield* Effect.promise(() => cleanupStoreFiles(app.getPath("userData"))).pipe(
     Effect.tap((result) =>
       Effect.sync(() => {
@@ -284,8 +295,17 @@ const main = Effect.gen(function* () {
       }),
     ),
   )
-  if (!esgRoot) app.setAsDefaultProtocolClient("opencode")
-  registerRendererProtocol()
+  if (!runtimeRoot) app.setAsDefaultProtocolClient("opencode")
+  const delivery = yield* Effect.promise(() => loadWorkbench().catch((error) => {
+    logger.error("failed to load workbench", { dataRoot: workbench && workbench.dataRoot, error })
+    return null
+  }))
+  if (delivery === null) {
+    app.exit(1)
+    return
+  }
+  registerRendererProtocol(delivery)
+  if (workbench) logger.log("workbench configured", { ...workbench, cwd: process.cwd() })
   setDockIcon()
   const updater = setupAutoUpdater(stopSidecars)
   const menuDeps = {
@@ -297,6 +317,7 @@ const main = Effect.gen(function* () {
     relaunch,
   }
   registerIpcHandlers({
+    delivery,
     killSidecar: () => killSidecar(),
     relaunch,
     awaitInitialization: Effect.fnUntraced(
@@ -311,7 +332,7 @@ const main = Effect.gen(function* () {
     consumeInitialDeepLinks: () => pendingDeepLinks.splice(0),
     getDefaultServerUrl: () => getDefaultServerUrl(),
     setDefaultServerUrl: (url) => setDefaultServerUrl(url),
-    isFirstLaunchOnboardingPending,
+    isFirstLaunchOnboardingPending: () => !workbench && isFirstLaunchOnboardingPending(),
     finishFirstLaunchOnboarding,
     isOldLayoutEligible,
     getDisplayBackend: async () => null,

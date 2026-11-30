@@ -1,8 +1,9 @@
-import { copyFile, mkdir, readdir } from "node:fs/promises"
+import { copyFile, mkdir, readdir, writeFile } from "node:fs/promises"
 import { resolve } from "node:path"
 import { defineConfig } from "electron-vite"
 import appPlugin from "@opencode-ai/app/vite"
 import config from "../electron.vite.config"
+import desktop from "../package.json"
 
 const output = resolve("out-review")
 
@@ -26,6 +27,12 @@ export default defineConfig({
       {
         name: "openesg:copy-review-server-assets",
         async writeBundle() {
+          await writeFile(resolve(output, "package.json"), JSON.stringify({
+            name: desktop.name,
+            version: desktop.version,
+            type: desktop.type,
+            main: "main/index.js",
+          }))
           const target = resolve(output, "main/chunks")
           await mkdir(target, { recursive: true })
           for (const file of await readdir("../opencode/dist/node")) {

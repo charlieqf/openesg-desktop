@@ -16,6 +16,7 @@ import {
   getWindowID,
   openExternalURL,
   openLocalFileURL,
+  openWorkbenchSource,
   setPinchZoomEnabled,
   setTitlebar,
   updateTitlebar,
@@ -24,6 +25,7 @@ import type { UpdaterController } from "./updater-controller"
 import { createUpdaterSubscriptions } from "./updater-subscriptions"
 import { createDesktopDraftStore } from "./draft-store"
 import { nativeT } from "./native-translations"
+import { loadWorkbench, workbench } from "./workbench-runtime"
 
 const pickerFilters = (ext?: string[]) => {
   if (!ext || ext.length === 0) return undefined
@@ -33,6 +35,7 @@ const pickerFilters = (ext?: string[]) => {
 const pickedFiles = createPickedFileAuthorizations()
 
 type Deps = {
+  delivery: Awaited<ReturnType<typeof loadWorkbench>>
   killSidecar: () => Promise<void> | void
   relaunch: () => void
   awaitInitialization: () => Promise<ServerReadyData>
@@ -55,11 +58,27 @@ type Deps = {
 }
 
 export function registerIpcHandlers(deps: Deps) {
-  ipcMain.handle("esg-prototype-config", (event) => {
+  const workbenchWindow = (event: IpcMainInvokeEvent) => {
     const frame = event.senderFrame
-    if (!frame || frame !== event.sender.mainFrame || !frame.url.startsWith("oc://renderer/")) return null
+    if (!frame || frame !== event.sender.mainFrame || !frame.url.startsWith("oc://renderer/")) return
+    const win = BrowserWindow.fromWebContents(event.sender)
+    if (win && getWindowID(win)) return win
+  }
+  ipcMain.handle("workbench-config", (event) => {
+    if (!workbenchWindow(event)) return null
+    if (workbench) return workbench.view
     const root = process.env.OPENCODE_ESG_PROTOTYPE_ROOT
-    return root ? { directory: join(resolve(root), "workspace") } : null
+    if (!root) return null
+    return {
+      directory: join(resolve(root), "workspace"),
+      entry: "oc://esg/index.html",
+      origin: "oc://esg",
+      title: "ESG 工作台",
+    }
+  })
+  ipcMain.handle("workbench-open-source", (event, href: unknown) => {
+    const win = workbenchWindow(event)
+    return win && typeof href === "string" ? openWorkbenchSource(deps.delivery, win, href) : false
   })
   const drafts = createDesktopDraftStore(join(app.getPath("userData"), "drafts.sqlite"))
   const updaterSubscriptions = createUpdaterSubscriptions()

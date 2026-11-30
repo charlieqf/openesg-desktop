@@ -42,8 +42,11 @@ export type FatalRendererError = {
   os?: string
 }
 
+export type WorkbenchView = { directory: string; entry: string; origin: string; title: string }
+
 export type ElectronAPI = {
-  esgPrototypeConfig: () => Promise<{ directory: string } | null>
+  workbenchConfig: () => Promise<WorkbenchView | null>
+  openWorkbenchSource: (href: string) => Promise<boolean>
   killSidecar: () => Promise<void>
   installCli: () => Promise<string>
   awaitInitialization: () => Promise<ServerReadyData>

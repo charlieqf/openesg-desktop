@@ -2,9 +2,10 @@ import { useServer, useTabs } from "@opencode-ai/app"
 import { useLocation } from "@solidjs/router"
 import { createEffect, on, onCleanup, onMount, Show, type ParentProps } from "solid-js"
 import { createStore } from "solid-js/store"
-import { contextIdentity, contextPrompt, esgOrigin, parseESGContext, type ESGContext } from "../esg-contract"
+import { contextIdentity, contextPrompt, parseESGContext, type ESGContext } from "../esg-contract"
 import { readESGLayout, saveESGLayout, type ESGLayout } from "./esg-layout"
 import { fitFloatingRect, type FloatingRect } from "./esg-floating"
+import type { WorkbenchView } from "../preload/types"
 import "./esg-workbench.css"
 
 // Chinese-only review copy for this opt-in spike; not production localization.
@@ -21,13 +22,13 @@ export const esgWorkbenchActive = () => state.pane === "esg"
 export const openNativeWorkspace = () => setState("pane", "session")
 
 /** One workspace entry inside the upstream titlebar, not a second application shell. */
-export function ESGEntry() {
+export function ESGEntry(props: { title: string }) {
   return <button class="esg-workspace-entry" aria-pressed={esgWorkbenchActive()} onClick={() => setState("pane", "esg")}>
-    <span aria-hidden="true">◈</span> ESG 工作台
+    {props.title}
   </button>
 }
 
-export function ESGWorkbench(props: ParentProps<{ directory: string }>) {
+export function ESGWorkbench(props: ParentProps<{ config: WorkbenchView }>) {
   let frame: HTMLIFrameElement | undefined
   let workspace: HTMLDivElement | undefined
   const [preferences, setPreferences] = createStore({ layout: "side-by-side" as ESGLayout, notice: "", environment: false })
@@ -75,9 +76,16 @@ export function ESGWorkbench(props: ParentProps<{ directory: string }>) {
     const observer = new ResizeObserver(() => setFloating("rect", fit(floating.rect)))
     if (workspace) observer.observe(workspace)
     onCleanup(() => observer.disconnect())
-    setState("directory", props.directory)
+    setState("directory", props.config.directory)
     const receive = (event: MessageEvent) => {
-      if (event.origin !== esgOrigin || event.source !== frame?.contentWindow) return
+      if (event.origin !== props.config.origin || event.source !== frame?.contentWindow) return
+      if (event.data?.kind === "workbench.open-source" && typeof event.data.href === "string") {
+        const rejected = () => frame?.contentWindow?.postMessage({ kind: "workbench.source-failed" }, props.config.origin)
+        void window.api.openWorkbenchSource(event.data.href).then((opened) => {
+          if (!opened) rejected()
+        }, rejected)
+        return
+      }
       const context = parseESGContext(event.data)
       if (!context) return
       setState({ pending: context, pane: "split", status: "正在建立原生会话草稿，不会调用模型。" })
@@ -87,14 +95,12 @@ export function ESGWorkbench(props: ParentProps<{ directory: string }>) {
   })
   const back = () => {
     setState("pane", "esg")
-    frame?.contentWindow?.postMessage({ kind: "openesg.return", version: 1 }, esgOrigin)
+    frame?.contentWindow?.postMessage({ kind: "openesg.return", version: 1 }, props.config.origin)
   }
   return (
     <div ref={workspace} class="esg-workspace" data-view={state.pane} data-layout={preferences.layout} data-environment={preferences.environment} data-floating-interaction={!!floating.gesture}>
-      <section class="esg-html-pane" hidden={state.pane === "session"} aria-label="ESG 工作台">
+      <section class="esg-html-pane" hidden={state.pane === "session"} aria-label={props.config.title}>
         <header class="esg-workspace-toolbar">
-          <span><b>工作台</b><span class="esg-workspace-divider">/</span>ESG 报告</span>
-          <small class="esg-prototype-notice">体验验证 · 虚构资料 · 未启用模型调用</small>
           <div class="esg-layout-switch" role="group" aria-label="工作台与会话布局">
             <button aria-pressed={preferences.layout === "stacked"} title="会话停靠在工作台底部；记住此选择" onClick={() => chooseLayout("stacked")}>
               <span class="esg-layout-icon esg-layout-icon-stacked" aria-hidden="true" />底部
@@ -112,7 +118,7 @@ export function ESGWorkbench(props: ParentProps<{ directory: string }>) {
           </Show>
         </header>
         <div class="esg-iframe-region">
-          <iframe ref={frame} title="OpenESG 工作台原型" src="oc://esg/index.html"
+          <iframe ref={frame} title={props.config.title} src={props.config.entry}
             sandbox="allow-scripts allow-same-origin allow-downloads" allow="clipboard-write" />
         </div>
       </section>
@@ -158,7 +164,7 @@ export function ESGWorkbench(props: ParentProps<{ directory: string }>) {
 }
 
 /** Uses the upstream public draft API; native session/timeline code is unchanged. */
-export function ESGSessionBridge() {
+export function ESGSessionBridge(props: { directory: string }) {
   const tabs = useTabs()
   const server = useServer()
   const location = useLocation()
@@ -169,7 +175,8 @@ export function ESGSessionBridge() {
     if (!state.pending) openNativeWorkspace()
   }, { defer: true }))
   onMount(() => {
-    setState({ ready: true, status: "普通 OpenCode 会话 · 不附带 ESG 上下文。" })
+    setState({ ready: true, status: "OpenCode 会话" })
+    void Promise.resolve(server.ready.promise).then(() => server.projects.open(props.directory))
   })
   createEffect(() => {
     const pending = state.pending
@@ -190,7 +197,7 @@ export function ESGSessionBridge() {
   createEffect(() => {
     const draft = location.pathname === "/new-session" ? String(location.query.draftId ?? "") : ""
     const associated = drafts.get(draft)
-    setState({ associated, status: associated ? "已预填；未调用模型。" : "普通 OpenCode 会话 · 不附带 ESG 上下文。" })
+    setState({ associated, status: associated ? "已预填；未调用模型。" : "OpenCode 会话" })
   })
   return null
 }

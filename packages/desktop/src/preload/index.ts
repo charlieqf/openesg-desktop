@@ -11,7 +11,8 @@ const updaterHandler = (_: unknown, state: UpdaterState) => {
 }
 
 const api: ElectronAPI = {
-  esgPrototypeConfig: () => ipcRenderer.invoke("esg-prototype-config"),
+  workbenchConfig: () => ipcRenderer.invoke("workbench-config"),
+  openWorkbenchSource: (href) => ipcRenderer.invoke("workbench-open-source", href),
   killSidecar: () => ipcRenderer.invoke("kill-sidecar"),
   installCli: () => ipcRenderer.invoke("install-cli"),
   awaitInitialization: () => ipcRenderer.invoke("await-initialization"),

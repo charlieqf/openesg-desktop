@@ -3,9 +3,11 @@ import { resolveThemeVariant } from "@opencode-ai/ui/theme/resolve"
 import type { DesktopTheme } from "@opencode-ai/ui/theme/types"
 import oc2ThemeJson from "../../../ui/src/theme/themes/oc-2.json"
 import { randomUUID } from "node:crypto"
-import { rmSync } from "node:fs"
+import { createReadStream, rmSync } from "node:fs"
+import { stat } from "node:fs/promises"
+import { Readable } from "node:stream"
 import { app, BrowserWindow, dialog, net, nativeImage, nativeTheme, protocol, shell } from "electron"
-import { dirname, isAbsolute, join, relative, resolve } from "node:path"
+import { basename, dirname, extname, isAbsolute, join, relative, resolve } from "node:path"
 import { fileURLToPath, pathToFileURL } from "node:url"
 import type { TitlebarTheme } from "../preload/types"
 import { exportDebugLogs, write as writeLog } from "./logging"
@@ -16,6 +18,15 @@ import { nativeT } from "./native-translations"
 import { createWindowRegistry } from "./window-registry"
 import { safeWindowURL } from "./window-state"
 import { resolveExternalURL, resolveLocalFilePath } from "./external-url"
+import { loadWorkbench, workbench } from "./workbench-runtime"
+import { isPDFPage, pdfByteRange } from "./workbench"
+
+type Delivery = Awaited<ReturnType<typeof loadWorkbench>>
+const workbenchCSP = "default-src 'self' data: blob:; script-src 'self'; style-src 'self' 'unsafe-inline'; connect-src 'none'; frame-ancestors oc://renderer; form-action 'none'"
+const sourceExtensions = new Set([
+  ".pdf", ".xlsx", ".xls", ".doc", ".docx", ".ppt", ".pptx", ".csv", ".txt", ".msg", ".html", ".htm",
+  ".jpg", ".jpeg", ".png", ".gif", ".bmp", ".tif", ".tiff", ".zip", ".rar", ".7z",
+])
 
 const root = dirname(fileURLToPath(import.meta.url))
 const rendererRoot = join(root, "../renderer")
@@ -180,7 +191,7 @@ export function createMainWindow(id: string = randomUUID()) {
     height: state.height,
     show: false,
     autoHideMenuBar: true,
-    title: "OpenCode",
+    title: workbench ? workbench.view.title : "OpenCode",
     icon: iconPath(),
     backgroundColor: backgroundColor ?? defaultBackgroundColor(),
     ...(process.platform === "darwin"
@@ -204,6 +215,7 @@ export function createMainWindow(id: string = randomUUID()) {
     },
   })
 
+  if (workbench) win.on("page-title-updated", (event) => event.preventDefault())
   allowRendererPermissions(win)
   wireWindowRecovery(win, id)
   wireNavigationPolicy(win)
@@ -288,27 +300,63 @@ function windowDataFile(id: string) {
   return `opencode.window.${id.replace(/[^a-zA-Z0-9._-]/g, "-")}.dat`
 }
 
-export function registerRendererProtocol() {
+export async function openWorkbenchSource(delivery: Delivery, parent: BrowserWindow, href: string) {
+  if (!delivery || parent.isDestroyed() || !URL.canParse(href)) return false
+  const url = new URL(href)
+  const file = await delivery.file(url)
+  if (!file || parent.isDestroyed()) return false
+  const ext = extname(file).toLowerCase()
+  if (!sourceExtensions.has(ext) || (ext === ".pdf" ? !isPDFPage(url.hash) : !!url.hash)) return false
+  if (ext !== ".pdf") return (await shell.openPath(file)) === ""
+
+  const pdf = new BrowserWindow({
+    parent,
+    width: 1100,
+    height: 850,
+    title: basename(file),
+    autoHideMenuBar: true,
+    webPreferences: { plugins: true, sandbox: true, contextIsolation: true, nodeIntegration: false },
+  })
+  pdf.webContents.setWindowOpenHandler(() => ({ action: "deny" }))
+  pdf.webContents.on("will-navigate", (event) => event.preventDefault())
+  try {
+    await pdf.loadURL(url.href)
+    return true
+  } catch (error) {
+    writeLog("window", "failed to load workbench PDF", { file, error }, "error")
+    if (!pdf.isDestroyed()) pdf.destroy()
+    return false
+  }
+}
+
+export function registerRendererProtocol(delivery?: Delivery) {
   if (protocol.isProtocolHandled(rendererProtocol)) return
 
   protocol.handle(rendererProtocol, async (request) => {
     const url = new URL(request.url)
-    const esg = !!process.env.OPENCODE_ESG_PROTOTYPE_ROOT && url.host === "esg"
-    if (url.host !== rendererHost && !esg) {
+    const legacy = !workbench && !!process.env.OPENCODE_ESG_PROTOTYPE_ROOT && url.host === "esg"
+    const business = workbench && url.host === workbench.id
+    if (url.host !== rendererHost && !legacy && !business) {
       writeLog("protocol", "rejected host", { url: request.url }, "warn")
       return new Response("Not found", { status: 404 })
     }
 
-    const assetRoot = esg ? join(root, "../../resources/esg") : rendererRoot
-    const file = resolve(assetRoot, `.${decodeURIComponent(url.pathname)}`)
-    const rel = relative(assetRoot, file)
-    if (rel.startsWith("..") || isAbsolute(rel)) {
-      writeLog("protocol", "rejected path", { url: request.url, file }, "warn")
-      return new Response("Not found", { status: 404 })
-    }
-
     try {
+      const asset = business && delivery?.assets.get(url.pathname)
+      if (asset) {
+        const headers = new Headers({ "Content-Type": `${asset.type}; charset=utf-8` })
+        if (asset.type === "text/html") headers.set("Content-Security-Policy", workbenchCSP)
+        return new Response(asset.body, { headers })
+      }
+
+      const assetRoot = legacy ? join(root, "../../resources/esg") : rendererRoot
+      const file = business ? await delivery?.file(url) : resolve(assetRoot, `.${decodeURIComponent(url.pathname)}`)
+      if (!file) return new Response("Not found", { status: 404 })
+      const rel = relative(assetRoot, file)
+      if (!business && (rel.startsWith("..") || isAbsolute(rel))) return new Response("Not found", { status: 404 })
+
       const range = request.headers.get("range")
+      if (business && extname(file).toLowerCase() === ".pdf") return await serveWorkbenchPDF(file, range)
       const response = await net.fetch(pathToFileURL(file).toString(), {
         headers: range ? { range } : undefined,
       })
@@ -325,22 +373,42 @@ export function registerRendererProtocol() {
           "error",
         )
       }
-      if (esg) {
-        const headers = new Headers(response.headers)
-        headers.set("Content-Security-Policy", "default-src 'self' data: blob:; script-src 'self'; style-src 'self' 'unsafe-inline'; connect-src 'none'; frame-ancestors oc://renderer; form-action 'none'")
-        return new Response(response.body, { status: response.status, headers })
-      }
-      return addDocumentPolicy(response, file)
+      if (!business && !legacy) return addDocumentPolicy(response, file)
+      if (!/\.html?$/i.test(file)) return response
+      const headers = new Headers(response.headers)
+      headers.set("Content-Security-Policy", workbenchCSP)
+      return new Response(response.body, { status: response.status, statusText: response.statusText, headers })
     } catch (error) {
-      writeLog("protocol", "fetch error", { url: request.url, file, error }, "error")
+      writeLog("protocol", "fetch error", { url: request.url, error }, "error")
       return new Response("Not found", { status: 404 })
     }
   })
 }
 
+async function serveWorkbenchPDF(file: string, range: string | null) {
+  // Electron's file fetch returns partial bytes with status 200 and no Content-Range.
+  const { size } = await stat(file)
+  const headers = new Headers({
+    "Content-Type": "application/pdf",
+    "Accept-Ranges": "bytes",
+  })
+  if (!range) {
+    headers.set("Content-Length", String(size))
+    return new Response(Readable.toWeb(createReadStream(file)) as ReadableStream, { headers })
+  }
+  const bounds = pdfByteRange(range, size)
+  if (!bounds) {
+    headers.set("Content-Range", `bytes */${size}`)
+    return new Response(null, { status: 416, headers })
+  }
+  headers.set("Content-Range", `bytes ${bounds.start}-${bounds.end}/${size}`)
+  headers.set("Content-Length", String(bounds.end - bounds.start + 1))
+  return new Response(Readable.toWeb(createReadStream(file, bounds)) as ReadableStream, { status: 206, headers })
+}
+
 function loadWindow(win: BrowserWindow, html: string) {
   const devUrl = process.env.ELECTRON_RENDERER_URL
-  if (devUrl) {
+  if (devUrl && !workbench) {
     const url = new URL(html, devUrl)
     void win.loadURL(url.toString())
     return

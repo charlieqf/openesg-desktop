@@ -334,7 +334,7 @@ function LoadingSplash() {
 
 function DesktopRoot(props: { windowState: DesktopWindowState }) {
   const platform = createPlatform(props.windowState)
-  const [esg] = createResource(() => window.api.esgPrototypeConfig())
+  const [workbench] = createResource(() => window.api.workbenchConfig())
   const loadLocale = async () => {
     const current = await platform.storage?.("opencode.global.dat").getItem("language")
     const legacy = current ? undefined : await platform.storage?.().getItem("language.v1")
@@ -372,7 +372,7 @@ function DesktopRoot(props: { windowState: DesktopWindowState }) {
       }
     })
 
-    return <Show when={esg.latest}><ESGSessionBridge /></Show>
+    return <Show when={workbench.latest}>{(config) => <ESGSessionBridge directory={config().directory} />}</Show>
   }
 
   function App() {
@@ -407,8 +407,8 @@ function DesktopRoot(props: { windowState: DesktopWindowState }) {
         <Show when={effectiveDefaultServer()} keyed>
           {(key) => (
             <AppInterface
-              workspace={esg.latest ? {
-                entry: <ESGEntry />,
+              workspace={workbench.latest ? {
+                entry: <ESGEntry title={workbench.latest.title} />,
                 active: esgWorkbenchActive,
                 onNativeNavigate: openNativeWorkspace,
                 component: Workbench,
@@ -433,7 +433,7 @@ function DesktopRoot(props: { windowState: DesktopWindowState }) {
   }
 
   function Workbench(props: ParentProps) {
-    return <ESGWorkbench directory={esg.latest!.directory}>{props.children}</ESGWorkbench>
+    return <ESGWorkbench config={workbench.latest!}>{props.children}</ESGWorkbench>
   }
 
   return (
@@ -442,7 +442,7 @@ function DesktopRoot(props: { windowState: DesktopWindowState }) {
         locale={locale.latest}
         onNativeTranslations={(bundle) => void window.api.setNativeTranslations(bundle).catch(() => undefined)}
       >
-        <Show when={!esg.loading}>
+        <Show when={!workbench.loading}>
           <App />
         </Show>
       </AppBaseProviders>
