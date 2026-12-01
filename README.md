@@ -1,4 +1,4 @@
-> 本仓库的 ESG / ABS Windows 客户端已完成对话式报告修订、安装版彩排及两条业务视频。当前成果、工作台行为、安装包和视频位置见 [客户端成果与当前现状](WORKBENCH-STATUS.md)；现场演示见 [操作稿](DEMO-RUNBOOK.md)。以下保留 OpenCode 上游项目说明。
+> 本仓库的 ESG / ABS Windows 客户端已完成对话式报告修订、安装版彩排及两条业务视频。当前成果、工作台行为、安装包和视频位置见 [客户端成果与当前现状](WORKBENCH-STATUS.md)；现场演示见 [操作稿](DEMO-RUNBOOK.md)；两份原始资料包通过 Git LFS 提供，见 [资料下载与还原](materials/README.md)。以下保留 OpenCode 上游项目说明。
 
 <p align="center">
   <a href="https://opencode.ai">

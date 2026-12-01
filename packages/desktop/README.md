@@ -31,7 +31,7 @@ bun run start:esg
 bun run start:abs
 ```
 
-启动脚本传入 `--workbench=esg` 或 `--workbench=abs`。脚本自动使用同级 `incoming` 下的已解压交付包。也可设置 `WORKBENCH_ESG_DATA_ROOT` 或 `WORKBENCH_ABS_DATA_ROOT` 到对应交付包根目录。没有开发资料或环境变量时，客户端查找 `%LOCALAPPDATA%/IndustryWorkbench/packages/esg` 或 `%LOCALAPPDATA%/IndustryWorkbench/packages/abs`。
+启动脚本传入 `--workbench=esg` 或 `--workbench=abs`。脚本自动使用同级 `incoming` 下的已解压交付包。首次接手时，按 [资料下载与还原说明](../../materials/README.md) 获取 Git LFS 原包并还原。也可设置 `WORKBENCH_ESG_DATA_ROOT` 或 `WORKBENCH_ABS_DATA_ROOT` 到对应交付包根目录。没有开发资料或环境变量时，客户端查找 `%LOCALAPPDATA%/IndustryWorkbench/packages/esg` 或 `%LOCALAPPDATA%/IndustryWorkbench/packages/abs`。
 
 工作记录分别保存在 `%APPDATA%/IndustryWorkbench/esg` 和 `%APPDATA%/IndustryWorkbench/abs`，各自的 OpenCode 项目在运行根的 `workspace` 子目录。
 
