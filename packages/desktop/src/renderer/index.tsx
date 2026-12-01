@@ -372,7 +372,7 @@ function DesktopRoot(props: { windowState: DesktopWindowState }) {
       }
     })
 
-    return <Show when={workbench.latest}>{(config) => <ESGSessionBridge config={config()} />}</Show>
+    return null
   }
 
   function App() {
@@ -418,10 +418,13 @@ function DesktopRoot(props: { windowState: DesktopWindowState }) {
               router={router}
               startup={onboarding.promise}
               serverScoped={
-                <DesktopFirstLaunchOnboarding
-                  initialUrl={getLastActiveUrl(platform.windowID ?? "browser")}
-                  onLoaded={onboarding.resolve}
-                />
+                <>
+                  <Show when={workbench.latest}>{(config) => <ESGSessionBridge config={config()} />}</Show>
+                  <DesktopFirstLaunchOnboarding
+                    initialUrl={getLastActiveUrl(platform.windowID ?? "browser")}
+                    onLoaded={onboarding.resolve}
+                  />
+                </>
               }
             >
               <Inner />

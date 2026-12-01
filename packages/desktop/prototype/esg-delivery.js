@@ -31,14 +31,16 @@ mountWorkbenchActions({
   selection: () => ({ stage, objectId: current()?.id }),
   read(resource) {
     const page = { ...D.pages[rid], ...saved.edits[rid] };
+    const evidence = rid === resource.objectId ? resource.evidence : (page.refs || []).map(([id, location]) => ({ id, location, note: "请按所列位置核对原件。" }));
     return {
       title: page.title,
       stageName: stages[stage - 1],
       body: page.body,
-      evidence: resource.evidence.map(({ id, location, page, note }) => {
+      requirements: rid === resource.objectId ? resource.requirements || "" : "",
+      evidence: evidence.map(({ id, location, page, note, excerpt }) => {
         const url = new URL(fileURL(id));
         if (page) url.hash = "page=" + page;
-        return { id, title: D.sources[id].name, location, note, href: url.href };
+        return { id, title: D.sources[id]?.name || id, location, note, excerpt, href: url.href };
       }),
     };
   },

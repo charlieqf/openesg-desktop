@@ -382,7 +382,7 @@ export function Titlebar(props: {
                   "md:pl-4": !macTrafficLights(),
                 }}
               >
-                <ChannelIndicator debugTools={props.debugTools} />
+                <Show when={!props.workspace}><ChannelIndicator debugTools={props.debugTools} /></Show>
                 <Show when={windows() || linux()}>
                   <WindowsAppMenu command={command} platform={platform} variant="v2" />
                 </Show>
@@ -578,7 +578,7 @@ export function Titlebar(props: {
                     <div id="opencode-titlebar-left" class="flex items-center gap-3 min-w-0 px-2" />
                   </div>
                 </div>
-                <ChannelIndicator debugTools={props.debugTools} />
+                <Show when={!props.workspace}><ChannelIndicator debugTools={props.debugTools} /></Show>
               </div>
             </div>
 

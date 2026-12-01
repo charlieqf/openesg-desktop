@@ -11,6 +11,18 @@ const updaterHandler = (_: unknown, state: UpdaterState) => {
 }
 
 const api: ElectronAPI = {
+  revisionTasks: {
+    create: (request) => ipcRenderer.invoke("workbench-revision-create", request),
+    list: () => ipcRenderer.invoke("workbench-revision-list"),
+    read: (id) => ipcRenderer.invoke("workbench-revision-read", id),
+    bind: (id, link) => ipcRenderer.invoke("workbench-revision-bind", id, link),
+    handle: (id, candidate, result) => ipcRenderer.invoke("workbench-revision-handle", id, candidate, result),
+    subscribe: (cb) => {
+      const handler = () => cb()
+      ipcRenderer.on("workbench-revisions-changed", handler)
+      return () => ipcRenderer.removeListener("workbench-revisions-changed", handler)
+    },
+  },
   workbenchConfig: () => ipcRenderer.invoke("workbench-config"),
   openWorkbenchSource: (href) => ipcRenderer.invoke("workbench-open-source", href),
   exportWorkbenchReport: (name, html) => ipcRenderer.invoke("workbench-export-report", name, html),

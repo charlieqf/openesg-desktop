@@ -4,8 +4,23 @@ function exportWorkbenchReport(name, html) {
   window.parent.postMessage({ kind: "workbench.export-report", name, html }, workbenchHost);
 }
 
-function workbenchActions() {
-  return '<div class="util workbench-object-actions"><button type="button" class="ghost" data-workbench-suggestion>修改建议</button><button type="button" class="ghost" data-workbench-discuss>讨论</button></div>';
+let workbenchRevisionTasks = [];
+const revisionLabels = { discussing: "讨论中", pending: "待审核", applied: "已应用", dismissed: "未采用" };
+const workbenchEscape = value => String(value).replace(/[&<>"']/g, ch => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[ch]));
+
+function workbenchTaskRows(objectId) {
+  const tasks = workbenchRevisionTasks.filter(task => task.stage === 8 && task.objectId === objectId);
+  if (!tasks.length) return "";
+  return '<strong>修订任务</strong>' + tasks.map(task => '<div class="workbench-task-row"><button type="button" class="ghost" data-revision-open="' + task.id + '">' + workbenchEscape(task.name) + '</button><span>' + revisionLabels[task.status] + '</span><time>' + new Date(task.updated).toLocaleString('zh-CN', { month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' }) + '</time>' + (task.status === 'pending' ? '<button type="button" class="ghost" data-revision-review="' + task.id + '">审核修订稿</button>' : '') + '</div>').join('');
+}
+
+function workbenchActions(objectId) {
+  const resource = JSON.parse(document.getElementById("oc-workbench-suggestion").textContent);
+  const actions = JSON.parse(document.getElementById("oc-workbench-actions").textContent);
+  return '<div class="util workbench-object-actions"><details class="workbench-task-menu"><summary>会话修订 ▾</summary><div>'
+    + actions.map(action => '<button type="button" class="ghost" data-revision-action="' + action.id + '">' + workbenchEscape(action.name) + '</button>').join('')
+    + '</div></details>' + (objectId === resource.objectId ? '<button type="button" class="ghost" data-workbench-suggestion>修改建议</button>' : '')
+    + '</div><div class="workbench-task-list" data-revision-list="' + workbenchEscape(objectId) + '">' + workbenchTaskRows(objectId) + '</div>';
 }
 
 function sameWorkbenchObject(a, b) {
@@ -16,9 +31,9 @@ function sameWorkbenchObject(a, b) {
 function applyWorkbenchSuggestion(adapter, snapshot, replacement) {
   const current = adapter.context();
   if (!sameWorkbenchObject(current, snapshot)) return "other";
+  if (adapter.dirty()) return "dirty";
   if (current.body === replacement) return "applied";
   if (current.body !== snapshot.body) return "stale";
-  if (adapter.dirty()) return "dirty";
   return adapter.save(snapshot.objectId, replacement) ? "saved" : "failed";
 }
 
@@ -27,9 +42,20 @@ function mountWorkbenchActions(adapter) {
   const project = { workbench: location.host, project: resource.project };
   const locator = { ...project, stage: resource.stage, objectId: resource.objectId };
   const selection = () => ({ ...project, ...adapter.selection() });
+  const viewKey = "industry-workbench-view-v1";
+  try {
+    const view = JSON.parse(localStorage.getItem(viewKey));
+    if (Number.isInteger(view?.stage) && view.stage >= 1 && view.stage <= 10 && typeof view.objectId === "string") {
+      adapter.locate(view);
+    }
+  } catch {}
+  window.addEventListener("pagehide", () => {
+    const { stage, objectId } = adapter.selection();
+    try { localStorage.setItem(viewKey, JSON.stringify({ stage, objectId })); } catch {}
+  });
   const context = () => {
-    if (!sameWorkbenchObject(locator, selection())) return;
-    return { ...locator, ...adapter.read(resource) };
+    if (selection().stage !== 8 || !selection().objectId) return;
+    return { ...selection(), ...adapter.read(resource) };
   };
   const messages = {
     other: "已切换撰写要点。请回到原要点或关闭建议。",
@@ -39,9 +65,19 @@ function mountWorkbenchActions(adapter) {
     failed: "未能保存。请重试。",
   };
 
-  let dialog;
-  function showSuggestion(snapshot, refreshed = false) {
+  const requests = new Map();
+  let requestId = 0;
+  const request = (method, data = {}) => new Promise((resolve, reject) => {
+    const id = ++requestId;
+    requests.set(id, { resolve, reject });
+    window.parent.postMessage({ kind: "workbench.revision-rpc", requestId: id, method, ...data }, workbenchHost);
+  });
+  let dialog, reviewing;
+  function showSuggestion(snapshot, refreshed = false, task) {
     dialog?.remove();
+    reviewing = task;
+    const candidate = task ? task.candidate : resource.body;
+    if (!candidate) return adapter.notice("尚未收到修订稿");
     dialog = document.createElement("dialog");
     dialog.className = "workbench-suggestion";
     dialog.setAttribute("aria-labelledby", "workbench-suggestion-heading");
@@ -51,7 +87,7 @@ function mountWorkbenchActions(adapter) {
         <h3 data-object></h3>
         <p data-problem></p>
         <p data-advice></p>
-        <details open><summary>查看依据</summary><ul data-evidence></ul></details>
+        <details${task ? "" : " open"}><summary>查看依据</summary><ul data-evidence></ul></details>
         <div class="workbench-comparison">
           <section><h3>当前正文</h3><div data-before></div></section>
           <section><h3>建议正文</h3><div data-after></div></section>
@@ -64,8 +100,9 @@ function mountWorkbenchActions(adapter) {
         <button type="button" class="solid" data-apply>应用并保存</button></div>
       </div>`;
     dialog.querySelector("[data-object]").textContent = snapshot.objectId + " · " + snapshot.title;
-    dialog.querySelector("[data-problem]").textContent = resource.problem;
-    dialog.querySelector("[data-advice]").textContent = resource.advice;
+    dialog.querySelector("#workbench-suggestion-heading").textContent = task ? "审核修订稿" : "修改建议";
+    dialog.querySelector("[data-problem]").textContent = task ? task.name : resource.problem;
+    dialog.querySelector("[data-advice]").textContent = task ? "核对当前正文与修订正文，确认后应用并保存。" : resource.advice;
     for (const evidence of snapshot.evidence) {
       const item = document.createElement("li");
       const link = document.createElement("a");
@@ -78,13 +115,17 @@ function mountWorkbenchActions(adapter) {
       item.append(link, note);
       dialog.querySelector("[data-evidence]").append(item);
     }
-    showWorkbenchComparison(dialog, snapshot.body, resource.body);
+    showWorkbenchComparison(dialog, snapshot.body, candidate);
     const status = dialog.querySelector('[role="status"]');
     const apply = dialog.querySelector("[data-apply]");
     const refresh = dialog.querySelector("[data-refresh]");
     if (refreshed) status.textContent = "已刷新对比。";
-    if (snapshot.body === resource.body) {
+    if (snapshot.body === candidate && !task) {
       status.textContent = messages.applied;
+      apply.disabled = true;
+    }
+    if (task && task.base !== snapshot.body) {
+      status.textContent = "正文已在页面修改，请基于最新正文重新发起任务。";
       apply.disabled = true;
     }
     const close = () => dialog.close();
@@ -92,49 +133,110 @@ function mountWorkbenchActions(adapter) {
       if (event.key === "Escape") close();
     });
     dialog.querySelector("[data-close]").onclick = close;
-    dialog.querySelector("[data-dismiss]").onclick = close;
-    refresh.onclick = () => {
+    dialog.querySelector("[data-dismiss]").onclick = async () => {
+      if (!task) return close();
+      try { await request("handle", { id: task.id, candidate, result: "dismissed" }); close(); }
+      catch { status.textContent = "未能保存处理结果，请重试。"; }
+    };
+    refresh.onclick = async () => {
       const current = context();
-      if (sameWorkbenchObject(current, snapshot)) return showSuggestion(current, true);
+      if (sameWorkbenchObject(current, snapshot)) {
+        try { return showSuggestion(current, true, task ? await request("read", { id: task.id }) : undefined); }
+        catch { status.textContent = "未能读取修订稿，请重试。"; return; }
+      }
       status.textContent = messages.other;
     };
-    apply.onclick = () => {
-      const result = applyWorkbenchSuggestion({ ...adapter, context }, snapshot, resource.body);
-      if (result === "saved") {
+    apply.onclick = async () => {
+      apply.disabled = true;
+      if (task) {
+        try {
+          const latest = await request("read", { id: task.id });
+          if (latest.candidate !== candidate) {
+            status.textContent = "助手已更新修订稿，请刷新对比。";
+            refresh.hidden = false;
+            return;
+          }
+        } catch { status.textContent = "未能读取修订稿，请重试。"; apply.disabled = false; return; }
+      }
+      const result = applyWorkbenchSuggestion({ ...adapter, context }, snapshot, candidate);
+      if (result === "saved" || (task && result === "applied")) {
+        if (task) {
+          try { await request("handle", { id: task.id, candidate, result: "applied" }); }
+          catch { status.textContent = "正文已保存，任务状态未更新，请重试。"; apply.disabled = false; return; }
+        }
         close();
         adapter.notice("修改已应用并保存");
         return;
       }
       status.textContent = messages[result];
       refresh.hidden = result !== "stale";
-      if (result === "applied") apply.disabled = true;
+      apply.disabled = result === "applied";
     };
-    dialog.addEventListener("close", (event) => event.currentTarget.remove(), { once: true });
+    dialog.addEventListener("close", (event) => { event.currentTarget.remove(); reviewing = undefined; }, { once: true });
     document.body.append(dialog);
     dialog.show();
   }
 
   document.addEventListener("click", (event) => {
-    const button = event.target.closest("[data-workbench-suggestion], [data-workbench-discuss]");
+    const button = event.target.closest("[data-workbench-suggestion], [data-revision-action], [data-revision-open], [data-revision-review]");
     if (!button) return;
+    if (button.hasAttribute("data-revision-open")) {
+      window.parent.postMessage({ kind: "workbench.revision-open", id: button.dataset.revisionOpen }, workbenchHost);
+      return;
+    }
+    if (button.hasAttribute("data-revision-review")) {
+      request("read", { id: button.dataset.revisionReview }).then(openReview, () => adapter.notice("未能读取修订稿，请重试。"));
+      return;
+    }
     const current = context();
     if (!current) return;
     if (button.hasAttribute("data-workbench-suggestion")) return showSuggestion(current);
     if (window.parent === window) return;
+    if (adapter.dirty()) return adapter.notice("请先保存或撤销当前编辑");
+    button.closest("details")?.removeAttribute("open");
     window.parent.postMessage({
       ...current,
+      action: button.dataset.revisionAction,
+      requirements: current.requirements || "",
       evidence: current.evidence.map(({ href, ...evidence }) => evidence),
-      kind: "workbench.discuss",
+      kind: "workbench.revision-task",
     }, workbenchHost);
   });
+  function openReview(task) {
+    if (adapter.dirty()) return adapter.notice("请先保存或撤销当前编辑，再审核修订稿");
+    if (!sameWorkbenchObject(task, selection())) adapter.locate(task);
+    const current = context();
+    if (sameWorkbenchObject(task, current)) showSuggestion(current, false, task);
+  }
   window.addEventListener("message", (event) => {
-    if (event.origin !== workbenchHost || event.source !== window.parent || event.data?.kind !== "workbench.locate") return;
+    if (event.origin !== workbenchHost || event.source !== window.parent) return;
+    if (event.data?.kind === "workbench.revision-response") {
+      const pending = requests.get(event.data.requestId);
+      requests.delete(event.data.requestId);
+      if (pending) event.data.error ? pending.reject(new Error(event.data.error)) : pending.resolve(event.data.value);
+      return;
+    }
+    if (event.data?.kind === "workbench.revision-notice") return adapter.notice(event.data.message);
+    if (event.data?.kind === "workbench.revision-review") return openReview(event.data.task);
+    if (event.data?.kind === "workbench.revisions") {
+      workbenchRevisionTasks = event.data.tasks;
+      document.querySelectorAll("[data-revision-list]").forEach(element => { element.innerHTML = workbenchTaskRows(element.dataset.revisionList); });
+      const latest = reviewing && workbenchRevisionTasks.find(task => task.id === reviewing.id);
+      if (dialog?.open && latest && latest.candidate !== reviewing.candidate) {
+        dialog.querySelector('[role="status"]').textContent = "助手已更新修订稿，请刷新对比。";
+        dialog.querySelector("[data-apply]").disabled = true;
+        dialog.querySelector("[data-refresh]").hidden = false;
+      }
+      return;
+    }
+    if (event.data?.kind !== "workbench.locate") return;
     const target = event.data.locator;
     if (target?.workbench !== locator.workbench || target.project !== locator.project) return;
     if (sameWorkbenchObject(target, selection())) return;
     if (adapter.dirty()) return adapter.notice("请先保存或撤销当前编辑，再返回关联要点");
     adapter.locate(target);
   });
+  if (window.parent !== window) window.parent.postMessage({ kind: "workbench.revisions-ready" }, workbenchHost);
 }
 
 function showWorkbenchComparison(dialog, before, after) {

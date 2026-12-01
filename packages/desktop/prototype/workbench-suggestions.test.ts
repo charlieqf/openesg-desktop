@@ -30,6 +30,7 @@ function page(workbench: keyof typeof suggestions) {
     D: { pages: { Y033: { ...original, n: "06" } }, sources: Object.fromEntries(resource.evidence.map(({ id }) => [id, { name: id }])),
       files: Object.fromEntries(resource.evidence.map(({ id }) => [id, `../${id}.pdf`])), stages: Array(10).fill("逐点撰写") },
     X: { src: Object.fromEntries(resource.evidence.map(({ id }) => [id, { name: id }])) },
+    points: { F001: { ch: 0 } },
     original,
     decisions,
     decisionsABS,
@@ -87,9 +88,19 @@ describe("delivery revision behavior", () => {
       expect(run("apply()")).toBe("stale")
       expect(run("source.context().body")).toBe("另一次修改")
       expect(run("apply(source.context())")).toBe("saved")
+      run("controls.edbody.value = resource.body")
       expect(run("apply()")).toBe("applied")
       expect(run("source.context().body === resource.body")).toBe(true)
       expect(writes).toHaveLength(2)
+    })
+    test(`${workbench} blocks an unchanged candidate while other fields have unsaved edits`, () => {
+      const { run, writes } = page(workbench)
+      run("controls.edbody.value = resource.body")
+      run(workbench === "esg" ? "editSave()" : "saveABSForm()")
+      run("controls.edlead.value = '尚未保存的导语'")
+      expect(run("apply(source.context())")).toBe("dirty")
+      expect(writes).toHaveLength(1)
+      expect(run("controls.edlead.value")).toBe("尚未保存的导语")
     })
   }
 

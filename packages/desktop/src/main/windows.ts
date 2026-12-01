@@ -235,11 +235,17 @@ export function createMainWindow(id: string = randomUUID()) {
   state.manage(win)
   registerWindow(win, id)
   wireFullscreen(win)
+  if (workbench && process.platform === "win32") {
+    // A hidden window can wait for a first paint when its display is occluded.
+    win.webContents.once("did-finish-load", () => {
+      if (!win.isVisible()) win.show()
+    })
+  }
   loadWindow(win, "index.html")
   wireZoom(win)
 
   win.once("ready-to-show", () => {
-    win.show()
+    if (!win.isVisible()) win.show()
   })
 
   return win

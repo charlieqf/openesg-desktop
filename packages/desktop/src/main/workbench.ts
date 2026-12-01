@@ -3,12 +3,15 @@ import { mkdir, open, realpath, stat, unlink } from "node:fs/promises"
 import suggestions from "../../prototype/workbench-suggestions.json"
 import type { WorkbenchView } from "../preload/types"
 
-const entries = {
+export const WORKBENCH_APP_ID = "ai.opencode.industry-workbench"
+export const WORKBENCH_PRODUCT_NAME = "行业工作台"
+
+export const workbenchEntries = {
   esg: "全流程工作台.html",
   abs: "ABS/按募集说明书分项目/01_华泰-泰平1号_第1期/05_第1期实编与三轮复核/全流程工作台.html",
 }
 
-export type Workbench = keyof typeof entries
+export type Workbench = keyof typeof workbenchEntries
 
 export function parseWorkbench(args: string[]): Workbench | undefined {
   const options = args.filter((arg) => arg === "--workbench" || arg.startsWith("--workbench="))
@@ -25,7 +28,7 @@ export function workbenchPaths(id: Workbench, appData: string, localAppData: str
   const origin = `oc://${id}`
   const view: WorkbenchView = {
     directory: join(runtimeRoot, "workspace"),
-    entry: new URL(entries[id], origin).href,
+    entry: new URL(workbenchEntries[id], origin).href,
     origin,
     title: `${id.toUpperCase()} 工作台`,
     business: { workbench: id, project: suggestions[id].project },
@@ -35,7 +38,7 @@ export function workbenchPaths(id: Workbench, appData: string, localAppData: str
 
 export async function saveWorkbenchReport(documents: string, id: Workbench, name: string, html: string, now = new Date()) {
   if (!/^[^<>:"/\\|?*\x00-\x1f]{1,120}\.html$/iu.test(name) || !html) throw new Error("Invalid workbench report")
-  const dir = join(documents, "行业工作台", id.toUpperCase())
+  const dir = join(documents, WORKBENCH_PRODUCT_NAME, id.toUpperCase())
   await mkdir(dir, { recursive: true })
   const stem = `${name.slice(0, -5)}_${now.toISOString().replaceAll(":", "-")}`
   for (let version = 1; ; version++) {

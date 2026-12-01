@@ -1,4 +1,12 @@
 .workbench-object-actions { gap: 8px; }
+.workbench-task-menu { position: relative; }
+.workbench-task-menu summary { cursor: pointer; padding: 6px 10px; border: 1px solid #9badbf; border-radius: 6px; background: #f4f8fc; list-style: none; }
+.workbench-task-menu > div { position: absolute; top: 100%; left: 0; z-index: 100; display: grid; gap: 4px; min-width: 180px; padding: 8px; background: white; border: 1px solid #b4c2d1; border-radius: 8px; box-shadow: 0 6px 20px #182b3f24; }
+.workbench-task-menu button { text-align: left; white-space: nowrap; }
+.workbench-task-list:empty { display: none; }
+.workbench-task-list { margin: 10px 0; padding: 8px; background: #f4f8fc; border-radius: 6px; }
+.workbench-task-row { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; padding-top: 6px; }
+.workbench-task-row time { color: #657688; font-size: 12px; }
 .workbench-suggestion {
   position: fixed;
   inset: auto 12px 12px auto;

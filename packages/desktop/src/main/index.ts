@@ -6,7 +6,7 @@ import { homedir, tmpdir } from "node:os"
 import { join, resolve } from "node:path"
 import { getCACertificates, setDefaultCACertificates } from "node:tls"
 import type { Event } from "electron"
-import { app, BrowserWindow } from "electron"
+import { app, BrowserWindow, dialog } from "electron"
 
 import { Deferred, Effect, Fiber } from "effect"
 import contextMenu from "electron-context-menu"
@@ -49,7 +49,8 @@ import { migrate } from "./migrate"
 import { cleanupStoreFiles } from "./store-cleanup"
 import { startBackgroundCli } from "./background-cli"
 import { setNativeTranslations } from "./native-translations"
-import { configureWorkbench, loadWorkbench, workbench } from "./workbench-runtime"
+import { configureWorkbench, loadWorkbench, workbench, workbenchDistribution } from "./workbench-runtime"
+import { WORKBENCH_APP_ID, WORKBENCH_PRODUCT_NAME } from "./workbench"
 
 const APP_NAMES: Record<string, string> = {
   dev: "OpenCode Dev",
@@ -70,6 +71,7 @@ const jsCallStackFeature = "DocumentPolicyIncludeJSCallStacksInCrashReports"
 
 let logger: ReturnType<typeof initLogging>
 let server: SidecarListener | null = null
+let workbenchServerStart: ReturnType<typeof spawnLocalServer> | undefined
 
 const pendingDeepLinks: string[] = []
 
@@ -117,6 +119,17 @@ function ensureLoopbackNoProxy() {
 }
 
 const main = Effect.gen(function* () {
+  if (workbenchDistribution && !workbench) {
+    app.setName(WORKBENCH_PRODUCT_NAME)
+    yield* Effect.promise(() => app.whenReady())
+    dialog.showMessageBoxSync({
+      type: "info",
+      title: WORKBENCH_PRODUCT_NAME,
+      message: "请从工作台快捷方式启动",
+    })
+    app.quit()
+    return
+  }
   contextMenu({ showSaveImageAs: true, showLookUpSelection: false, showSearchWithGoogle: false })
 
   // on macOS apps run in `/` which can cause issues with ripgrep
@@ -127,8 +140,8 @@ const main = Effect.gen(function* () {
   process.env.OPENCODE_DISABLE_EMBEDDED_WEB_UI = "true"
 
   const review = process.env.OPENCODE_ESG_REVIEW === "1"
-  const appId = workbench ? "ai.opencode.industry-workbench" : review ? "com.openesg.review" : runtimeRoot ? "ai.opencode.desktop.esg-prototype" : app.isPackaged ? APP_IDS[CHANNEL] : "ai.opencode.desktop.dev"
-  app.setName(workbench ? "行业工作台" : review ? "OpenESG Review" : app.isPackaged ? APP_NAMES[CHANNEL] : "OpenCode Dev")
+  const appId = workbench ? WORKBENCH_APP_ID : review ? "com.openesg.review" : runtimeRoot ? "ai.opencode.desktop.esg-prototype" : app.isPackaged ? APP_IDS[CHANNEL] : "ai.opencode.desktop.dev"
+  app.setName(workbench ? WORKBENCH_PRODUCT_NAME : review ? "OpenESG Review" : app.isPackaged ? APP_NAMES[CHANNEL] : "OpenCode Dev")
   app.setAppUserModelId(appId)
   if (workbench) {
     // Electron uses userData to identify the single instance. Both workbenches share the lock.
@@ -192,6 +205,9 @@ const main = Effect.gen(function* () {
     },
   )
   const stopSidecars = async () => {
+    const pending = workbenchServerStart
+    workbenchServerStart = undefined
+    await pending?.then(({ listener }) => listener.stop(), () => undefined)
     await killSidecar()
     wslServers.stopAll()
   }
@@ -248,9 +264,24 @@ const main = Effect.gen(function* () {
     emitDeepLinks([url])
   })
 
-  app.on("before-quit", () => {
+  let stoppingWorkbench = false
+  app.on("before-quit", (event) => {
     setAppQuitting()
-    void stopSidecars()
+    if (stoppingWorkbench) {
+      event.preventDefault()
+      return
+    }
+    if (!workbench || (!server && !workbenchServerStart)) {
+      void stopSidecars()
+      return
+    }
+    event.preventDefault()
+    // Hold the shared instance lock until the workbench backend has exited.
+    stoppingWorkbench = true
+    void stopSidecars().finally(() => {
+      stoppingWorkbench = false
+      app.quit()
+    })
   })
 
   app.on("will-quit", () => {
@@ -298,6 +329,14 @@ const main = Effect.gen(function* () {
   if (!runtimeRoot) app.setAsDefaultProtocolClient("opencode")
   const delivery = yield* Effect.promise(() => loadWorkbench().catch((error) => {
     logger.error("failed to load workbench", { dataRoot: workbench && workbench.dataRoot, error })
+    if (workbench) {
+      dialog.showMessageBoxSync({
+        type: "error",
+        title: workbench.view.title,
+        message: "无法加载工作台资料",
+        detail: `${workbench.dataRoot}\n${error instanceof Error ? error.message : String(error)}`,
+      })
+    }
     return null
   }))
   if (delivery === null) {
@@ -361,6 +400,18 @@ const main = Effect.gen(function* () {
     ),
   )
 
+  const restoreWindows = () => {
+    if (restoreMainWindows().length) createMenu(menuDeps)
+  }
+  app.on("window-all-closed", () => {
+    if (process.platform === "darwin") return
+    app.quit()
+  })
+  app.on("activate", () => {
+    if (BrowserWindow.getAllWindows().length > 0) return
+    restoreMainWindows()
+  })
+
   const loadingTask = yield* Effect.gen(function* () {
     logger.log("sidecar connection started", { version: SIDECAR_VERSION })
 
@@ -412,22 +463,26 @@ const main = Effect.gen(function* () {
     const password = randomUUID()
 
     logger.log("spawning sidecar", { url })
-    const { listener, health } = yield* Effect.promise(() =>
-      spawnLocalServer(hostname, port, password, {
-        userDataPath: app.getPath("userData"),
-        onStdout: (message) => writeLog("server", "stdout", { message }),
-        onStderr: (message) => writeLog("server", "stderr", { message }, "warn"),
-        onExit: (code) => writeLog("utility", "sidecar exited", { code }, "warn"),
-      }),
-    )
+    const starting = spawnLocalServer(hostname, port, password, {
+      userDataPath: app.getPath("userData"),
+      onStdout: (message) => writeLog("server", "stdout", { message }),
+      onStderr: (message) => writeLog("server", "stderr", { message }, "warn"),
+      onExit: (code) => writeLog("utility", "sidecar exited", { code }, "warn"),
+    })
+    if (workbench) {
+      workbenchServerStart = starting
+      restoreWindows()
+    }
+    const { listener, health } = yield* Effect.promise(() => starting)
     server = listener
+    workbenchServerStart = undefined
     yield* Deferred.succeed(serverReady, {
       url,
       username: "opencode",
       password,
     })
 
-    if (process.platform === "win32") {
+    if (process.platform === "win32" && !workbench) {
       void wslServers.initialize().catch((error) => logger.error("wsl server initialization failed", error))
     }
 
@@ -444,18 +499,7 @@ const main = Effect.gen(function* () {
   }).pipe(forwardInitializationFailure(serverReady), Effect.forkChild)
 
   yield* Fiber.await(loadingTask)
-
-  app.on("window-all-closed", () => {
-    if (process.platform === "darwin") return
-    app.quit()
-  })
-  app.on("activate", () => {
-    if (BrowserWindow.getAllWindows().length > 0) return
-    restoreMainWindows()
-  })
-
-  const windows = restoreMainWindows()
-  if (windows.length) createMenu(menuDeps)
+  if (!workbench) restoreWindows()
 })
 
 Effect.runFork(main)

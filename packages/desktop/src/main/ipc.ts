@@ -27,6 +27,8 @@ import { createUpdaterSubscriptions } from "./updater-subscriptions"
 import { createDesktopDraftStore } from "./draft-store"
 import { nativeT } from "./native-translations"
 import { loadWorkbench, workbench } from "./workbench-runtime"
+import { createRevisionTasks } from "./revision-tasks"
+import { parseRevisionRequest } from "../esg-contract"
 
 const pickerFilters = (ext?: string[]) => {
   if (!ext || ext.length === 0) return undefined
@@ -59,6 +61,11 @@ type Deps = {
 }
 
 export function registerIpcHandlers(deps: Deps) {
+  const revisions = workbench && createRevisionTasks(workbench.view.directory, workbench.view.business!)
+  if (revisions) {
+    revisions.subscribe(() => BrowserWindow.getAllWindows().filter((win) => getWindowID(win)).forEach((win) => win.webContents.send("workbench-revisions-changed")))
+    app.once("will-quit", () => revisions.close())
+  }
   const workbenchWindow = (event: IpcMainInvokeEvent) => {
     const frame = event.senderFrame
     if (!frame || frame !== event.sender.mainFrame || !frame.url.startsWith("oc://renderer/")) return
@@ -90,6 +97,21 @@ export function registerIpcHandlers(deps: Deps) {
     },
   )
   const drafts = createDesktopDraftStore(join(app.getPath("userData"), "drafts.sqlite"))
+  const taskStore = (event: IpcMainInvokeEvent) => {
+    if (!workbenchWindow(event) || !revisions) throw new Error("当前工作台不可用")
+    return revisions
+  }
+  ipcMain.handle("workbench-revision-create", (event, value: unknown) => {
+    const store = taskStore(event)
+    if (!value || typeof value !== "object" || !workbench?.view.business) throw new Error("无法读取修订任务")
+    const request = parseRevisionRequest({ ...value, kind: "workbench.revision-task" }, workbench.view.business)
+    if (!request) throw new Error("无法读取修订任务")
+    return store.create(request)
+  })
+  ipcMain.handle("workbench-revision-list", (event) => taskStore(event).list())
+  ipcMain.handle("workbench-revision-read", (event, id: string) => taskStore(event).read(id))
+  ipcMain.handle("workbench-revision-bind", (event, id: string, link: { draftId?: string; sessionId?: string }) => taskStore(event).bind(id, link))
+  ipcMain.handle("workbench-revision-handle", (event, id: string, candidate: string, result: "applied" | "dismissed") => taskStore(event).handle(id, candidate, result))
   const updaterSubscriptions = createUpdaterSubscriptions()
   app.once("will-quit", updaterSubscriptions.clear)
   app.on("before-quit", () => drafts.flush())

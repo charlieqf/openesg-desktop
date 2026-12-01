@@ -75,3 +75,10 @@ test("uses config for legacy servers", () => {
     modelID: "claude",
   })
 })
+
+test("keeps the vendor prefix in an OpenRouter model ID", () => {
+  expect(resolveDefaultModel(undefined, "openrouter/deepseek/deepseek-v4.1-flash")).toEqual({
+    providerID: "openrouter",
+    modelID: "deepseek/deepseek-v4.1-flash",
+  })
+})

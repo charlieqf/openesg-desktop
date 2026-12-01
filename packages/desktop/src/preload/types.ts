@@ -52,6 +52,14 @@ export type WorkbenchView = {
 export type WorkbenchReportResult = { status: "opened" } | { status: "saved"; path: string } | { status: "failed" }
 
 export type ElectronAPI = {
+  revisionTasks: {
+    create: (request: import("../esg-contract").RevisionRequest) => Promise<import("../esg-contract").RevisionView>
+    list: () => Promise<import("../esg-contract").RevisionView[]>
+    read: (id: string) => Promise<import("../esg-contract").RevisionView>
+    bind: (id: string, link: { draftId?: string; sessionId?: string }) => Promise<import("../esg-contract").RevisionView>
+    handle: (id: string, candidate: string, result: "applied" | "dismissed") => Promise<import("../esg-contract").RevisionView>
+    subscribe: (cb: () => void) => () => void
+  }
   workbenchConfig: () => Promise<WorkbenchView | null>
   openWorkbenchSource: (href: string) => Promise<boolean>
   exportWorkbenchReport: (name: string, html: string) => Promise<WorkbenchReportResult>

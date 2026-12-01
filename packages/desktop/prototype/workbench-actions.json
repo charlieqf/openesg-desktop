@@ -1,0 +1,7 @@
+[
+  { "id": "verify", "name": "核对数据与依据", "type": "validate", "instruction": "逐项核对正文中的数字、单位、统计口径和关键事实，说明依据与缺口；给出有依据的局部修订稿。" },
+  { "id": "rewrite", "name": "按审核意见改写", "type": "rewrite", "instruction": "先询问本次审核意见。收到具体意见后，只改写当前要点的正文，保留已确认事实和原有统计口径。" },
+  { "id": "coverage", "name": "检查披露遗漏", "type": "validate", "instruction": "对照本点要求和所给依据检查遗漏，区分已覆盖、可据现有材料补充和仍待补证的内容；不要补造事实。" },
+  { "id": "shorten", "name": "精简表述", "type": "rewrite", "instruction": "精简当前正文，保留关键事实、数字、单位和必要的口径说明；给出完整的精简后正文。" },
+  { "id": "discuss", "name": "自由讨论", "type": "validate", "instruction": "" }
+]

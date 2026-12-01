@@ -1,24 +1,33 @@
-import { useServer, useTabs } from "@opencode-ai/app"
+import { useServer, useServerSDK, useTabs } from "@opencode-ai/app"
 import { useLocation } from "@solidjs/router"
 import { createEffect, on, onCleanup, onMount, Show, type ParentProps } from "solid-js"
-import { createStore } from "solid-js/store"
+import { createStore, unwrap } from "solid-js/store"
 import { discussionPrompt, discussionSource, legacyDiscussion, legacySource, parseDiscussionSource, parseWorkbenchDiscussion, type WorkbenchLocator } from "../esg-contract"
+import { parseRevisionRequest, revisionTaskId, taskPrompt, type RevisionView } from "../esg-contract"
 import { readESGLayout, saveESGLayout, type ESGLayout } from "./esg-layout"
 import { fitFloatingRect, type FloatingRect } from "./esg-floating"
 import type { WorkbenchReportResult, WorkbenchView } from "../preload/types"
 import "./esg-workbench.css"
 
-type DiscussionLink = { source: { href: string; title: string }; locator?: WorkbenchLocator }
+type DiscussionLink = { source: { href: string; title: string }; locator?: WorkbenchLocator; taskId?: string }
 
 const [state, setState] = createStore({
   pane: "esg" as "esg" | "session" | "split",
   pending: undefined as (DiscussionLink & { prompt: string }) | undefined,
   associated: undefined as DiscussionLink | undefined,
+  tasks: [] as RevisionView[],
+  openTask: undefined as string | undefined,
   status: "",
 })
 
 export const esgWorkbenchActive = () => state.pane === "esg"
 export const openNativeWorkspace = () => setState("pane", "session")
+
+async function refreshRevisions() {
+  const tasks = await window.api.revisionTasks.list()
+  setState("tasks", tasks)
+  return tasks
+}
 
 /** One workspace entry inside the upstream titlebar, not a second application shell. */
 export function ESGEntry(props: { title: string }) {
@@ -75,6 +84,13 @@ export function ESGWorkbench(props: ParentProps<{ config: WorkbenchView }>) {
     const observer = new ResizeObserver(() => setFloating("rect", fit(floating.rect)))
     if (workspace) observer.observe(workspace)
     onCleanup(() => observer.disconnect())
+    if (props.config.business) {
+      const refresh = () => { void refreshRevisions().catch(() => setState("status", "未能读取修订任务，请重试。")) }
+      refresh()
+      onCleanup(window.api.revisionTasks.subscribe(refresh))
+      window.addEventListener("focus", refresh)
+      onCleanup(() => window.removeEventListener("focus", refresh))
+    }
     const receive = (event: MessageEvent) => {
       const page = frame?.contentWindow
       if (!page || event.origin !== props.config.origin || event.source !== page) return
@@ -90,8 +106,32 @@ export function ESGWorkbench(props: ParentProps<{ config: WorkbenchView }>) {
         void window.api.exportWorkbenchReport(event.data.name, event.data.html).then(feedback, () => feedback({ status: "failed" }))
         return
       }
+      if (event.data?.kind === "workbench.revisions-ready") {
+        void refreshRevisions().catch(() => {})
+        return
+      }
+      if (event.data?.kind === "workbench.revision-open" && typeof event.data.id === "string") {
+        setState("openTask", event.data.id)
+        return
+      }
+      if (event.data?.kind === "workbench.revision-rpc") {
+        const data = event.data
+        const reply = (value?: unknown, error?: string) => page.postMessage({ kind: "workbench.revision-response", requestId: data.requestId, value, error }, props.config.origin)
+        const operation = data.method === "read" ? window.api.revisionTasks.read(data.id)
+          : data.method === "handle" ? window.api.revisionTasks.handle(data.id, data.candidate, data.result) : undefined
+        if (operation) void operation.then((value) => { reply(value); void refreshRevisions() }, () => reply(undefined, "无法完成修订操作，请重试。"))
+        return
+      }
       if (state.pending) return
       const { business, entry, origin } = props.config
+      const request = business && parseRevisionRequest(event.data, business)
+      if (request) {
+        void window.api.revisionTasks.create(request).then((task) => {
+          const pending = { source: discussionSource(entry, task), locator: task, taskId: task.id, prompt: taskPrompt(task) }
+          setState({ pending, pane: "split", status: "" })
+        }, () => page.postMessage({ kind: "workbench.revision-notice", message: "未能创建修订任务，请重试。" }, origin))
+        return
+      }
       const context = business && parseWorkbenchDiscussion(event.data, business)
       const pending = business
         ? context && { source: discussionSource(entry, context), locator: context, prompt: discussionPrompt(context) }
@@ -101,6 +141,21 @@ export function ESGWorkbench(props: ParentProps<{ config: WorkbenchView }>) {
     window.addEventListener("message", receive)
     onCleanup(() => window.removeEventListener("message", receive))
   })
+  createEffect(on(() => [state.tasks, state.pane] as const, () => {
+    frame?.contentWindow?.postMessage({ kind: "workbench.revisions", tasks: unwrap(state.tasks) }, props.config.origin)
+  }))
+  createEffect(on(() => state.pane, () => {
+    if (props.config.business && state.pane !== "session") void refreshRevisions().catch(() => {})
+  }, { defer: true }))
+  const activeTask = () => state.tasks.find((task) => task.id === state.associated?.taskId)
+  const review = async () => {
+    const id = state.associated?.taskId
+    if (!id) return
+    const task = await window.api.revisionTasks.read(id).catch(() => undefined)
+    if (!task) return setState("status", "未能读取修订稿，请重试。")
+    setState("pane", "split")
+    frame?.contentWindow?.postMessage({ kind: "workbench.revision-review", task }, props.config.origin)
+  }
   const back = (context: DiscussionLink) => {
     setState("pane", "esg")
     const page = frame?.contentWindow
@@ -162,14 +217,15 @@ export function ESGWorkbench(props: ParentProps<{ config: WorkbenchView }>) {
                 <button onClick={() => setState("pane", "esg")}>收起会话</button>
               </Show>
               <Show when={state.associated && !state.pending}>
-                <button onClick={() => back(context())}>返回关联要点</button>
+                <button onClick={() => back(context())}>回到正文</button>
+                <Show when={context().taskId}><button disabled={activeTask()?.status !== "pending"} onClick={() => void review()}>审核修订稿</button></Show>
               </Show>
             </div>
           </header>}
         </Show>
         <div class="esg-native-content">{props.children}</div>
         <footer class="esg-conversation-tools">
-          <small role="status">{state.status || (state.associated || state.pending ? "OpenCode 讨论草稿" : "OpenCode 会话")}</small>
+          <small role="status">{state.status || (state.associated?.taskId ? "报告修订会话" : state.pending ? "OpenCode 讨论草稿" : "OpenCode 会话")}</small>
           <button aria-expanded={preferences.environment} onClick={() => setPreferences("environment", !preferences.environment)} title="展开或收起原生项目、工作目录和分支选择">工作环境 {preferences.environment ? "⌃" : "⌄"}</button>
         </footer>
         <Show when={isFloating()}>
@@ -187,9 +243,10 @@ export function ESGSessionBridge(props: { config: WorkbenchView }) {
   const tabs = useTabs()
   const server = useServer()
   const location = useLocation()
+  const sdk = useServerSDK()
   // Also reveal native routes selected by keyboard/history, not only titlebar clicks.
   createEffect(on(() => `${location.pathname}${location.search}`, () => {
-    if (!state.pending) openNativeWorkspace()
+    if (!state.pending && state.pane !== "split") openNativeWorkspace()
   }, { defer: true }))
   onMount(() => {
     void Promise.resolve(server.ready.promise).then(() => server.projects.open(props.config.directory))
@@ -200,11 +257,33 @@ export function ESGSessionBridge(props: { config: WorkbenchView }) {
     void (async () => {
       await Promise.all([server.ready.promise, tabs.ready.promise, tabs.recentReady.promise])
       server.projects.open(directory)
-      await tabs.newDraft({ server: server.key, directory, source: { ...pending.source } }, pending.prompt)
+      const draft = await tabs.newDraft({ server: server.key, directory, source: { ...pending.source } }, pending.prompt)
+      if (pending.taskId) {
+        await window.api.revisionTasks.bind(pending.taskId, { draftId: draft.draftID })
+        await refreshRevisions()
+      }
       setState("pending", undefined)
     })().catch(() => {
       setState({ pending: undefined, status: "未能创建讨论草稿，请重试。" })
     })
+  }))
+  createEffect(on(() => state.openTask, (id) => {
+    if (!id) return
+    void (async () => {
+      await Promise.all([server.ready.promise, tabs.ready.promise])
+      const task = await window.api.revisionTasks.read(id)
+      setState("pane", "split")
+      if (task.sessionId) tabs.select({ type: "session", server: server.key, sessionId: task.sessionId })
+      else {
+        const existing = tabs.store.find((tab) => tab.type === "draft" && tab.draftID === task.draftId)
+        if (existing) tabs.select(existing)
+        else {
+          const draft = await tabs.newDraft({ server: server.key, directory: props.config.directory, source: discussionSource(props.config.entry, task) }, taskPrompt(task))
+          await window.api.revisionTasks.bind(task.id, { draftId: draft.draftID })
+          await refreshRevisions()
+        }
+      }
+    })().catch(() => setState("status", "未能打开修订会话，请重试。")).finally(() => setState("openTask", undefined))
   }))
   createEffect(() => {
     const draft = location.pathname === "/new-session"
@@ -213,7 +292,42 @@ export function ESGSessionBridge(props: { config: WorkbenchView }) {
     const { business, directory, entry, origin } = props.config
     const source = draft?.type === "draft" && draft.directory === directory ? draft.source : undefined
     const locator = business && source ? parseDiscussionSource(source, entry, business) : undefined
-    setState("associated", source && (locator || (!business && legacySource(source.href, origin))) ? { source, locator } : undefined)
+    const task = draft?.type === "draft" ? state.tasks.find((item) => item.draftId === draft.draftID) : undefined
+    if (!location.pathname.includes("/session/")) setState("associated", source && (locator || (!business && legacySource(source.href, origin))) ? { source, locator, taskId: task?.id } : undefined)
   })
+  createEffect(on(() => [location.pathname, state.tasks.map((task) => task.id + ":" + task.sessionId).join("|")] as const, () => {
+    const sessionID = location.pathname.match(/\/session\/([^/]+)$/)?.[1]
+    if (!sessionID || !props.config.business) return
+    const known = state.tasks.find((task) => task.sessionId === sessionID)
+    const associate = (task: RevisionView) => setState("associated", { source: discussionSource(props.config.entry, task), locator: task, taskId: task.id })
+    if (known) { associate(known); return }
+    setState("associated", undefined)
+    let stopped = false, checking = false, identified = false
+    const client = sdk().createClient({ directory: props.config.directory, throwOnError: true })
+    const identify = async () => {
+      if (stopped || checking || identified) return
+      checking = true
+      try {
+        const session = await client.session.get({ sessionID })
+        if (session.data?.directory.replaceAll("\\", "/").toLowerCase() !== props.config.directory.replaceAll("\\", "/").toLowerCase()) return
+        const messages = await client.session.messages({ sessionID })
+        const first = messages.data?.find((message) => message.info.role === "user")
+        if (!first || stopped) return
+        const text = first.parts.filter((part) => part.type === "text").map((part) => part.text).join("\n")
+        if (!text) return
+        const id = revisionTaskId(text)
+        if (!id) { identified = true; return }
+        const task = await window.api.revisionTasks.bind(id, { sessionId: sessionID })
+        identified = true
+        if (stopped) return
+        associate(task)
+        await refreshRevisions()
+      } catch { /* The first message may not have been admitted yet. Retry on the next session event. */ }
+      finally { checking = false }
+    }
+    const unsubscribe = sdk().event.on(props.config.directory, () => void identify())
+    void identify()
+    onCleanup(() => { stopped = true; unsubscribe() })
+  }))
   return null
 }

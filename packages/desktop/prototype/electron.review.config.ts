@@ -25,7 +25,7 @@ export default defineConfig({
         !plugin || !("name" in plugin) || plugin.name !== "opencode:copy-server-assets",
       ),
       {
-        name: "openesg:copy-review-server-assets",
+        name: "workbench:copy-server-assets",
         async writeBundle() {
           await writeFile(resolve(output, "package.json"), JSON.stringify({
             name: desktop.name,
@@ -49,7 +49,7 @@ export default defineConfig({
   renderer: {
     ...config.renderer,
     define: { "import.meta.env.VITE_SENTRY_DSN": JSON.stringify("") },
-    // No source-map uploads or release-publishing plugins in review builds.
+    // No source-map uploads or release-publishing plugins in workbench builds.
     plugins: [appPlugin],
     build: { ...config.renderer?.build, outDir: resolve(output, "renderer"), sourcemap: false },
   },
